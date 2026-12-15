@@ -1,0 +1,159 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+// Serveur Vidéoflix complet sur des sources factices locales (M3U + Jellyfin).
+process.env.VIDEOFLIX_NO_LISTEN = '1';
+process.env.VIDEOFLIX_DATA = mkdtempSync(join(tmpdir(), 'vfx-'));
+
+let app: Server, upstream: Server, base = '', up = '';
+const jfCalls: string[] = [];
+
+const listen = async (s: Server) => { await new Promise<void>((r) => s.listen(0, '127.0.0.1', r)); return `http://127.0.0.1:${(s.address() as AddressInfo).port}`; };
+
+before(async () => {
+  upstream = createServer((req, res) => {
+    const u = new URL(req.url!, 'http://x');
+    jfCalls.push(`${req.method} ${u.pathname}${u.search}`);
+    const json = (d: unknown) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(d)); };
+    if (u.pathname === '/list.m3u') {
+      res.writeHead(200, { 'Content-Type': 'audio/x-mpegurl' });
+      res.end(`#EXTM3U
+#EXTINF:-1 tvg-id="TF1.fr" group-title="General",TF1 HD
+${up}/live/tf1.m3u8
+#EXTINF:-1 tvg-id="TF1.fr@SD" group-title="General",TF1 (576p)
+${up}/live/tf1-sd.m3u8
+#EXTINF:-1 group-title="News",Info Morte
+${up}/dead.m3u8
+#EXTINF:-1 group-title="Films",Nosferatu (1922)
+${up}/films/nosferatu.mp4
+#EXTINF:-1,Kaamelott S01E01
+${up}/series/k101.mkv
+`);
+      return;
+    }
+    if (u.pathname === '/live/tf1.m3u8' || u.pathname === '/live/tf1-sd.m3u8') {
+      res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+      res.end(`#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nhd/index.m3u8\n`);
+      return;
+    }
+    if (u.pathname.startsWith('/films/') || u.pathname.startsWith('/series/')) { res.writeHead(206, { 'Content-Type': 'video/mp4', 'Content-Range': 'bytes 0-3/4' }); res.end('abcd'); return; }
+    // --- Jellyfin factice ---
+    if (u.pathname === '/Users') return json([{ Id: 'u1', Name: 'xavier', Policy: { IsAdministrator: true } }]);
+    if (u.pathname === '/Items' && u.searchParams.get('IncludeItemTypes') === 'Movie') {
+      return json({ Items: [{ Id: 'aaaaaaaaaaaaaaaa1', Name: 'Nosferatu', ProductionYear: 1922, Genres: ['Horreur'], Overview: 'Le comte Orlok…', MediaStreams: [{ Type: 'Video', Height: 1080 }], UserData: { PlaybackPositionTicks: 0 } }] });
+    }
+    if (u.pathname === '/Items' && u.searchParams.get('IncludeItemTypes') === 'Series') return json({ Items: [{ Id: 'ssssssssssssssss1', Name: 'Kaamelott', ProductionYear: 2005, Genres: ['Comédie'] }] });
+    if (u.pathname === '/Items' && u.searchParams.get('IncludeItemTypes') === 'Episode') {
+      return json({ Items: [{ Id: 'eeeeeeeeeeeeeeee1', SeriesId: 'ssssssssssssssss1', SeriesName: 'Kaamelott', ParentIndexNumber: 1, IndexNumber: 1, Name: 'Heat', MediaStreams: [{ Type: 'Video', Height: 576 }] }] });
+    }
+    if (u.pathname.startsWith('/Items/')) return json({ Id: 'x', RunTimeTicks: 36_000_000_000, UserData: { PlaybackPositionTicks: 6_000_000_000 }, MediaSources: [{ Container: 'mkv', MediaStreams: [{ Type: 'Video', Codec: 'hevc' }, { Type: 'Audio', Codec: 'ac3' }] }] });
+    if (u.pathname.startsWith('/UserItems/') || u.pathname.startsWith('/UserPlayedItems/') || u.pathname === '/Library/Refresh') { res.writeHead(204).end(); return; }
+    res.writeHead(404).end();
+  });
+  up = await listen(upstream);
+  const mod = await import('../src/index.ts');
+  app = mod.server;
+  base = await listen(app);
+});
+
+after(() => { app?.close(); upstream?.close(); });
+
+async function call(path: string, init: { method?: string; body?: unknown } = {}) {
+  const r = await fetch(base + path, { method: init.method ?? 'GET', headers: { 'Content-Type': 'application/json' }, body: init.body ? JSON.stringify(init.body) : undefined });
+  return { status: r.status, data: await r.json() as any };
+}
+
+test('ajout, rafraîchissement, test des flux et fusion', async () => {
+  const created = await call('/api/sources', { method: 'POST', body: { name: 'Ma liste', type: 'm3u-url', config: { url: `${up}/list.m3u` } } });
+  assert.equal(created.status, 200);
+  const id = created.data.id;
+  const r = await call(`/api/sources/${id}/refresh`, { method: 'POST' });
+  assert.equal(r.data.entryCount, 5);
+  assert.ok(r.data.lastRefresh);
+  // Attente de la fin du test des flux lancé après le rafraîchissement.
+  for (let i = 0; i < 50; i++) { if (!(await call('/api/streams/test')).data.running) break; await new Promise((x) => setTimeout(x, 100)); }
+
+  const live = await call('/api/tabs/live');
+  const titles = live.data.rows.flatMap((row: any) => row.items.map((c: any) => c.title));
+  assert.deepEqual([...new Set(titles)].sort(), ['TF1'], 'TF1 fusionné, chaîne morte écartée');
+  const tf1 = live.data.rows[0].items[0];
+  assert.equal(tf1.streams, 2);
+  assert.equal(tf1.quality, 'FHD', 'qualité relevée par le test HLS');
+
+  const movies = await call('/api/tabs/movie');
+  assert.equal(movies.data.total, 1);
+  const series = await call('/api/tabs/series');
+  assert.equal(series.data.total, 1);
+
+  const search = await call('/api/search?q=kaamelot');
+  assert.equal(search.data.results.series.length, 1);
+
+  // Renommer, désactiver, supprimer.
+  assert.equal((await call(`/api/sources/${id}`, { method: 'PATCH', body: { name: 'Liste perso' } })).data.name, 'Liste perso');
+  await call(`/api/sources/${id}`, { method: 'PATCH', body: { enabled: false } });
+  assert.equal((await call('/api/tabs/live')).data.total, 0);
+  await call(`/api/sources/${id}`, { method: 'PATCH', body: { enabled: true } });
+  assert.equal((await call('/api/tabs/live')).data.total, 1);
+});
+
+test('Jellyfin : films et séries du NAS prioritaires, conversion à la volée, reprise', async () => {
+  const created = await call('/api/sources', { method: 'POST', body: { name: 'NAS', type: 'jellyfin', config: { url: up, apiKey: 'cle-secrete-1234' } } });
+  assert.equal(created.data.config.apiKey, '••••1234', 'clé API jamais renvoyée en clair');
+  await call(`/api/sources/${created.data.id}/refresh`, { method: 'POST' });
+
+  const movies = await call('/api/tabs/movie');
+  assert.equal(movies.data.total, 1, 'Nosferatu M3U + NAS fusionnés');
+  const card = movies.data.rows.find((r: any) => r.category === 'Films anciens').items[0];
+  assert.equal(card.nas, true);
+  assert.ok(card.categories.includes('Horreur'));
+
+  const detail = await call(`/api/item?key=${encodeURIComponent(card.key)}`);
+  assert.equal(detail.data.best.nas, true, 'la version NAS est lue par défaut');
+  assert.equal(detail.data.streams.length, 2);
+
+  const play = await call(`/api/play/${detail.data.best.id}`);
+  assert.equal(play.data.transcode, true, 'MKV/HEVC → conversion à la volée');
+  assert.equal(play.data.resumeSec, 600);
+  assert.ok(!JSON.stringify(play.data).includes('cle-secrete'), 'clé API cachée derrière le relais');
+
+  const prog = await call('/api/jellyfin/progress', { method: 'POST', body: { entryId: detail.data.best.id, positionSec: 3500, durationSec: 3600 } });
+  assert.equal(prog.data.played, true);
+  assert.ok(jfCalls.some((c) => c.startsWith('POST /UserPlayedItems/')));
+
+  const scan = await call(`/api/sources/${created.data.id}/scan`, { method: 'POST' });
+  assert.equal(scan.status, 200);
+  assert.ok(jfCalls.includes('POST /Library/Refresh'));
+});
+
+test('choix manuel du flux depuis la fiche', async () => {
+  const live = await call('/api/tabs/live');
+  const key = live.data.rows[0].items[0].key;
+  const d = await call(`/api/item?key=${encodeURIComponent(key)}`);
+  const other = d.data.streams.find((s: any) => s.id !== d.data.best.id);
+  await call('/api/item/stream', { method: 'POST', body: { key, entryId: other.id } });
+  const d2 = await call(`/api/item?key=${encodeURIComponent(key)}`);
+  assert.equal(d2.data.best.id, other.id);
+  assert.equal(d2.data.manualStream, true);
+});
+
+test('portail MAG : MAC invalide refusée à la saisie', async () => {
+  const r = await call('/api/sources', { method: 'POST', body: { name: 'Abonnement', type: 'mag', config: { portal: 'http://p/c/', mac: '11:22:33:44:55:66', model: 'MAG250' } } });
+  assert.equal(r.status, 400);
+});
+
+test('relais : lecture d\'un flux HLS avec playlist réécrite', async () => {
+  const live = await call('/api/tabs/live');
+  const d = await call(`/api/item?key=${encodeURIComponent(live.data.rows[0].items[0].key)}`);
+  const play = await call(`/api/play/${d.data.best.id}`);
+  assert.equal(play.data.type, 'hls');
+  const r = await fetch(base + play.data.url);
+  const text = await r.text();
+  assert.match(text, /^#EXTM3U/);
+  assert.match(text, /\/api\/proxy\/[^/]+\/index\.m3u8/);
+  assert.equal((await fetch(base + '/api/proxy/faux.jeton/x.ts')).status, 403);
+});

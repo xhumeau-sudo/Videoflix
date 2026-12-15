@@ -1,0 +1,12 @@
+# Vidéoflix : serveur + interface web, à côté de Jellyfin sur le NAS.
+FROM node:22-alpine
+WORKDIR /app
+ENV NODE_ENV=production VIDEOFLIX_DATA=/data PORT=8100
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+COPY server/src ./server/src
+COPY web ./web
+VOLUME /data
+EXPOSE 8100
+USER node
+CMD ["node", "--disable-warning=ExperimentalWarning", "server/src/index.ts"]

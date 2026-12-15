@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e0f13">
+  <title>Vidéoflix</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#/live">Vidéoflix</a>
+    <nav class="tabs" aria-label="Onglets">
+      <a href="#/live" data-tab="live">TV en direct</a>
+      <a href="#/series" data-tab="series">Séries</a>
+      <a href="#/movies" data-tab="movies">Films</a>
+    </nav>
+    <form class="search" role="search" id="search-form">
+      <input type="search" id="search-input" placeholder="Rechercher un titre ou une chaîne" aria-label="Rechercher">
+    </form>
+    <nav class="tools" aria-label="Réglages">
+      <a href="#/sources" data-tab="sources">Sources</a>
+      <a href="#/settings" data-tab="settings">Paramètres</a>
+    </nav>
+  </header>
+  <main id="view" tabindex="-1"></main>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <dialog id="dialog"></dialog>
+  <div id="player" hidden>
+    <div class="player-bar">
+      <span id="player-title"></span>
+      <span class="actions">
+        <button type="button" id="player-restart" class="btn" hidden>Reprendre au début</button>
+        <button type="button" id="player-close" class="btn">Fermer</button>
+      </span>
+    </div>
+    <video id="video" controls autoplay playsinline></video>
+    <p id="player-error" hidden></p>
+  </div>
+  <script src="/vendor/hls.min.js"></script>
+  <script src="/vendor/mpegts.js"></script>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

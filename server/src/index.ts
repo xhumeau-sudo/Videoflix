@@ -1,0 +1,438 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync, unlinkSync } from 'node:fs';
+import { extname, join, normalize, resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as db from './db.ts';
+import type { Kind, SourceType } from './types.ts';
+import { log } from './log.ts';
+import { suggestions } from './sources/suggested.ts';
+import { proposeMac, isValidMac, MAG_MODELS, MacRefusedError } from './sources/mag.ts';
+import { scanLibrary, needsTranscode, getUserData, streamPath, savePosition, setPlayed, jfFetch, resolveUserId, type JellyfinConfig } from './sources/jellyfin.ts';
+import { handleProxy, proxyUrl } from './proxy.ts';
+import * as svc from './services.ts';
+import { tabView, categoryView, searchView, invalidateCards, type SortKey } from './views.ts';
+import { itemDetail } from './detail.ts';
+import { search as tmdbSearch, setEnrichmentListener, enrichmentPending, tmdbEnabled } from './tmdb.ts';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const WEB = join(ROOT, 'web');
+const DATA = resolve(process.env.VIDEOFLIX_DATA ?? join(ROOT, 'data'));
+const PORT = Number(process.env.PORT ?? 8100); // Jellyfin utilise 8096
+
+db.openDb(join(DATA, 'videoflix.db'));
+mkdirSync(join(DATA, 'uploads'), { recursive: true });
+svc.registerSourceSecrets();
+setEnrichmentListener(() => invalidateCards());
+
+// ---------------------------------------------------------------------------
+// Petit routeur
+// ---------------------------------------------------------------------------
+type Handler = (ctx: { req: IncomingMessage; res: ServerResponse; params: string[]; query: URLSearchParams; body: () => Promise<any> }) => Promise<unknown> | unknown;
+const routes: { method: string; re: RegExp; fn: Handler }[] = [];
+function route(method: string, path: string, fn: Handler) {
+  routes.push({ method, re: new RegExp(`^${path.replace(/:\w+/g, '([^/]+)')}$`), fn });
+}
+
+class HttpError extends Error { status: number; constructor(status: number, msg: string) { super(msg); this.status = status; } }
+
+async function readBody(req: IncomingMessage, limit = 50 * 1024 * 1024): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > limit) throw new HttpError(413, 'Fichier trop volumineux');
+    chunks.push(c as Buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+function json(res: ServerResponse, status: number, data: unknown) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(data));
+}
+
+// ---------------------------------------------------------------------------
+// Sources
+// ---------------------------------------------------------------------------
+const SOURCE_TYPES: SourceType[] = ['m3u-file', 'm3u-url', 'jellyfin', 'mag', 'archive', 'blender'];
+
+function publicSource(s: ReturnType<typeof db.listSources>[number]) {
+  const c = { ...s.config };
+  if (s.type === 'jellyfin' && c.apiKey) c.apiKey = '••••' + String(c.apiKey).slice(-4);
+  if (s.type === 'm3u-file') delete c.path;
+  return { ...s, config: c, refreshing: svc.isRefreshing(s.id) };
+}
+
+function validateConfig(type: SourceType, c: any): Record<string, any> {
+  switch (type) {
+    case 'm3u-url':
+      if (!/^https?:\/\//i.test(c.url || '')) throw new HttpError(400, 'Adresse M3U invalide');
+      return { url: String(c.url).trim(), liveOnly: !!c.liveOnly, frenchOnly: !!c.frenchOnly, theme: c.theme };
+    case 'jellyfin':
+      if (!/^https?:\/\//i.test(c.url || '')) throw new HttpError(400, 'Adresse du serveur Jellyfin invalide');
+      if (!c.apiKey) throw new HttpError(400, 'Clé API Jellyfin requise');
+      return { url: String(c.url).trim().replace(/\/+$/, ''), apiKey: String(c.apiKey).trim(), userName: c.userName ? String(c.userName).trim() : undefined };
+    case 'mag': {
+      if (!/^https?:\/\//i.test(c.portal || '')) throw new HttpError(400, 'Adresse du portail invalide');
+      const mac = String(c.mac || '').trim().toUpperCase();
+      if (!isValidMac(mac)) throw new HttpError(400, 'Adresse MAC invalide : format 00:1A:79:XX:XX:XX attendu');
+      const model = String(c.model || 'MAG250').toUpperCase().replace(/\s+/g, '');
+      if (!(MAG_MODELS as readonly string[]).includes(model)) throw new HttpError(400, 'Modèle de boîtier non pris en charge');
+      return { portal: String(c.portal).trim(), mac, model, vod: c.vod !== false, series: c.series !== false };
+    }
+    case 'archive': return { maxItems: Math.min(1000, Math.max(10, Number(c.maxItems) || 300)) };
+    case 'blender': return {};
+    case 'm3u-file': return { path: c.path };
+  }
+}
+
+route('GET', '/api/sources', () => db.listSources().map(publicSource));
+route('GET', '/api/suggestions', () => {
+  const existing = db.listSources();
+  return suggestions().map((s) => ({ ...s, added: existing.some((e) => e.type === s.type && (!s.config.url || e.config.url === s.config.url)) }));
+});
+route('GET', '/api/mag/propose-mac', () => ({ mac: proposeMac(), models: MAG_MODELS }));
+
+route('POST', '/api/sources', async ({ body }) => {
+  const b = await body();
+  const type = b.type as SourceType;
+  if (!SOURCE_TYPES.includes(type) || type === 'm3u-file') throw new HttpError(400, 'Type de source inconnu');
+  const name = String(b.name || '').trim();
+  if (!name) throw new HttpError(400, 'Donnez un nom à la source');
+  const src = db.createSource(name, type, validateConfig(type, b.config ?? {}));
+  svc.registerSourceSecrets();
+  void svc.refreshSource(src.id).catch(() => {});
+  return publicSource(db.getSource(src.id)!);
+});
+
+// Import d'un fichier M3U : le corps est le contenu du fichier.
+route('POST', '/api/sources/upload', async ({ req, query }) => {
+  const name = String(query.get('name') || '').trim();
+  if (!name) throw new HttpError(400, 'Donnez un nom à la source');
+  const text = (await readBody(req)).toString('utf8');
+  if (!text.includes('#EXTINF') && !/^https?:\/\//m.test(text)) throw new HttpError(400, 'Ce fichier ne ressemble pas à une playlist M3U');
+  const src = db.createSource(name, 'm3u-file', {});
+  const path = join(DATA, 'uploads', `${src.id}.m3u`);
+  writeFileSync(path, text);
+  db.updateSource(src.id, { config: { path } });
+  await svc.refreshSource(src.id).catch(() => {});
+  return publicSource(db.getSource(src.id)!);
+});
+
+route('PATCH', '/api/sources/:id', async ({ params, body }) => {
+  const id = Number(params[0]);
+  const src = db.getSource(id);
+  if (!src) throw new HttpError(404, 'Source introuvable');
+  const b = await body();
+  const patch: any = {};
+  if (b.name !== undefined) {
+    if (!String(b.name).trim()) throw new HttpError(400, 'Le nom ne peut pas être vide');
+    patch.name = String(b.name).trim();
+  }
+  if (b.enabled !== undefined) patch.enabled = !!b.enabled;
+  if (b.config !== undefined && src.type !== 'm3u-file') {
+    const merged = { ...src.config, ...b.config };
+    if (src.type === 'jellyfin' && (!b.config.apiKey || String(b.config.apiKey).startsWith('••••'))) merged.apiKey = src.config.apiKey;
+    patch.config = { ...validateConfig(src.type, merged), ...(src.type === 'jellyfin' && merged.userName === src.config.userName ? { userId: src.config.userId } : {}) };
+    svc.forgetSource(id);
+  }
+  db.updateSource(id, patch);
+  svc.registerSourceSecrets();
+  svc.invalidateCatalog();
+  return publicSource(db.getSource(id)!);
+});
+
+route('DELETE', '/api/sources/:id', ({ params }) => {
+  const id = Number(params[0]);
+  const src = db.getSource(id);
+  if (!src) throw new HttpError(404, 'Source introuvable');
+  if (src.type === 'm3u-file' && src.config.path && existsSync(src.config.path)) unlinkSync(src.config.path);
+  db.deleteSource(id);
+  svc.forgetSource(id);
+  svc.invalidateCatalog();
+  return { ok: true };
+});
+
+route('POST', '/api/sources/:id/refresh', async ({ params }) => {
+  const id = Number(params[0]);
+  try {
+    await svc.refreshSource(id);
+  } catch (err) {
+    throw new HttpError(502, (err as Error).message);
+  }
+  if (db.getSetting('testAfterRefresh', true)) void svc.testStreams({ sourceId: id });
+  return publicSource(db.getSource(id)!);
+});
+
+route('POST', '/api/sources/:id/scan', async ({ params }) => {
+  const src = db.getSource(Number(params[0]));
+  if (!src || src.type !== 'jellyfin') throw new HttpError(404, 'Source Jellyfin introuvable');
+  await scanLibrary(src.config as JellyfinConfig);
+  return { ok: true, message: 'Scan de la bibliothèque lancé sur Jellyfin' };
+});
+
+// ---------------------------------------------------------------------------
+// Catalogue
+// ---------------------------------------------------------------------------
+const KINDS: Kind[] = ['live', 'movie', 'series'];
+function kindParam(s: string): Kind {
+  if (!KINDS.includes(s as Kind)) throw new HttpError(404, 'Onglet inconnu');
+  return s as Kind;
+}
+function filters(q: URLSearchParams) {
+  return { quality: q.get('quality') || undefined, category: q.get('category') || undefined, genre: q.get('genre') || undefined, q: q.get('q') || undefined };
+}
+
+route('GET', '/api/tabs/:kind', ({ params, query }) => ({ ...tabView(kindParam(params[0]), filters(query)), enriching: enrichmentPending() }));
+route('GET', '/api/tabs/:kind/category/:name', ({ params, query }) => {
+  const sort = (['title', 'year', 'rating'].includes(query.get('sort') || '') ? query.get('sort') : 'title') as SortKey;
+  return categoryView(kindParam(params[0]), decodeURIComponent(params[1]), filters(query), sort);
+});
+route('GET', '/api/search', ({ query }) => searchView(query.get('q') || ''));
+
+function itemOr404(key: string | null) {
+  const item = key ? svc.getCatalog().byKey.get(key) : undefined;
+  if (!item) throw new HttpError(404, 'Titre introuvable (source désactivée ou flux hors service ?)');
+  return item;
+}
+route('GET', '/api/item', ({ query }) => itemDetail(itemOr404(query.get('key'))));
+
+// Choix manuel d'un flux (entryId null = retour au choix automatique).
+route('POST', '/api/item/stream', async ({ body }) => {
+  const b = await body();
+  const item = itemOr404(b.key);
+  const choiceKey = b.season != null ? `${item.key}#${b.season}x${b.episode}` : item.key;
+  if (b.entryId == null) db.setStreamChoice(choiceKey, null);
+  else {
+    const e = svc.entryById(Number(b.entryId));
+    if (!e) throw new HttpError(404, 'Flux introuvable');
+    db.setStreamChoice(choiceKey, { sourceId: e.sourceId, url: e.url });
+  }
+  svc.invalidateCatalog();
+  return { ok: true };
+});
+
+// Correction manuelle de la fiche TMDB.
+route('GET', '/api/tmdb/search', async ({ query }) => {
+  if (!tmdbEnabled()) throw new HttpError(400, 'Réglez d\'abord votre clé TMDB dans les paramètres');
+  const type = query.get('type') === 'tv' ? 'tv' : 'movie';
+  return tmdbSearch(type, query.get('q') || '', Number(query.get('year')) || undefined);
+});
+route('POST', '/api/item/tmdb', async ({ body }) => {
+  const b = await body();
+  const item = itemOr404(b.key);
+  db.tmdbOverrideSet(item.key, b.tmdbId == null ? null : Number(b.tmdbId), item.kind === 'series' ? 'tv' : 'movie');
+  invalidateCards();
+  return { ok: true };
+});
+
+// ---------------------------------------------------------------------------
+// Lecture
+// ---------------------------------------------------------------------------
+function streamType(url: string): 'hls' | 'ts' | 'file' | 'auto' {
+  const p = (() => { try { return new URL(url).pathname.toLowerCase(); } catch { return url.toLowerCase(); } })();
+  if (/\.m3u8?$/.test(p)) return 'hls';
+  if (/\.ts$/.test(p) || /\/live\//.test(p) && !/\.\w{2,4}$/.test(p)) return 'ts';
+  if (/\.(mp4|m4v|mkv|webm|mov|avi)$/.test(p)) return 'file';
+  return 'auto';
+}
+
+route('GET', '/api/play/:entryId', async ({ params }) => {
+  const e = svc.entryById(Number(params[0]));
+  if (!e) throw new HttpError(404, 'Flux introuvable');
+  const src = db.getSource(e.sourceId);
+  if (!src || !src.enabled) throw new HttpError(404, 'Source désactivée');
+  const useProxy = db.getSetting('useProxy', true);
+
+  if (src.type === 'jellyfin') {
+    const cfg = src.config as JellyfinConfig;
+    const userId = cfg.userId ?? await resolveUserId(cfg);
+    const id = e.extra!.jellyfinId as string;
+    const [transcode, ud] = await Promise.all([needsTranscode(cfg, userId, id), getUserData(cfg, userId, id).catch(() => ({ positionTicks: 0, played: false }))]);
+    const resumeSec = ud.positionTicks > 0 && !ud.played ? Math.floor(ud.positionTicks / 1e7) : 0;
+    const durationSec = (ud as any).runTimeTicks ? Math.floor((ud as any).runTimeTicks / 1e7) : undefined;
+    // Conversion à la volée : la reprise se fait côté Jellyfin (StartTimeTicks), et le lecteur
+    // ajoute ce décalage à sa position pour la synchronisation.
+    const startUrl = (fromSec: number) => proxyUrl(`${cfg.url}${streamPath(id, { transcode, startTicks: fromSec * 1e7 })}&api_key=${encodeURIComponent(cfg.apiKey)}`);
+    return {
+      url: startUrl(transcode ? resumeSec : 0), restartUrl: transcode && resumeSec ? startUrl(0) : undefined,
+      type: 'file', transcode, resumeSec, offsetSec: transcode ? resumeSec : 0, durationSec, jellyfin: true, title: e.name,
+    };
+  }
+
+  if (src.type === 'mag') {
+    try {
+      const link = await svc.magClient(src).createLink(e.extra as any);
+      return { url: proxyUrl(link, `mag:${src.id}`), type: streamType(link) === 'hls' ? 'hls' : streamType(link) === 'file' ? 'file' : 'ts', title: e.name };
+    } catch (err) {
+      if (err instanceof MacRefusedError) throw new HttpError(403, err.message);
+      throw new HttpError(502, `Lecture impossible : ${(err as Error).message}`);
+    }
+  }
+
+  return { url: useProxy ? proxyUrl(e.url) : e.url, type: streamType(e.url), title: e.name };
+});
+
+// Reprise et épisodes vus, synchronisés avec Jellyfin.
+route('POST', '/api/jellyfin/progress', async ({ body }) => {
+  const b = await body();
+  const e = svc.entryById(Number(b.entryId));
+  if (!e?.extra?.jellyfinId) return { ok: false };
+  const src = db.getSource(e.sourceId)!;
+  const cfg = src.config as JellyfinConfig;
+  const userId = cfg.userId ?? await resolveUserId(cfg);
+  const pos = Math.max(0, Number(b.positionSec) || 0);
+  const dur = Number(b.durationSec) || 0;
+  const finished = dur > 0 && pos / dur >= 0.9;
+  if (finished) {
+    await setPlayed(cfg, userId, e.extra.jellyfinId, true);
+    await savePosition(cfg, userId, e.extra.jellyfinId, 0);
+  } else {
+    await savePosition(cfg, userId, e.extra.jellyfinId, pos * 1e7);
+  }
+  db.updateEntryExtra(e.id, { userData: { ...(e.extra.userData ?? {}), Played: finished || !!e.extra.userData?.Played, PlaybackPositionTicks: finished ? 0 : pos * 1e7, PlayedPercentage: dur ? Math.round((pos / dur) * 100) : undefined } });
+  svc.invalidateCatalog();
+  return { ok: true, played: finished };
+});
+
+route('POST', '/api/jellyfin/played', async ({ body }) => {
+  const b = await body();
+  const e = svc.entryById(Number(b.entryId));
+  if (!e?.extra?.jellyfinId) throw new HttpError(404, 'Épisode du NAS introuvable');
+  const cfg = db.getSource(e.sourceId)!.config as JellyfinConfig;
+  await setPlayed(cfg, cfg.userId ?? await resolveUserId(cfg), e.extra.jellyfinId, !!b.played);
+  db.updateEntryExtra(e.id, { userData: { ...(e.extra.userData ?? {}), Played: !!b.played } });
+  svc.invalidateCatalog();
+  return { ok: true };
+});
+
+// Affiches Jellyfin, relayées pour ne pas exposer la clé API.
+route('GET', '/api/jellyfin/image/:sourceId/:itemId', async ({ params, res }) => {
+  const src = db.getSource(Number(params[0]));
+  if (!src || src.type !== 'jellyfin' || !/^[0-9a-f-]{16,}$/i.test(params[1])) throw new HttpError(404, 'Image introuvable');
+  const r = await jfFetch(src.config as JellyfinConfig, `/Items/${params[1]}/Images/Primary?maxHeight=480&quality=85`).catch(() => null);
+  if (!r) throw new HttpError(404, 'Image introuvable');
+  res.writeHead(200, { 'Content-Type': r.headers.get('content-type') || 'image/jpeg', 'Cache-Control': 'public, max-age=86400' });
+  res.end(Buffer.from(await r.arrayBuffer()));
+  return undefined;
+});
+
+// ---------------------------------------------------------------------------
+// Test des flux et paramètres
+// ---------------------------------------------------------------------------
+route('POST', '/api/streams/test', async ({ body }) => {
+  const b = await body().catch(() => ({}));
+  void svc.testStreams({ sourceId: b?.sourceId ? Number(b.sourceId) : undefined });
+  return svc.testStatus();
+});
+route('GET', '/api/streams/test', () => ({ ...svc.testStatus(), last: db.getSetting('lastStreamTest', null) }));
+
+function publicSettings() {
+  const k = String(db.getSetting('tmdbKey', '') || '');
+  return {
+    tmdbKeySet: k.length > 0,
+    tmdbKeyHint: k ? '••••' + k.slice(-4) : '',
+    autoTestHours: db.getSetting('autoTestHours', 24),
+    autoRefreshHours: db.getSetting('autoRefreshHours', 12),
+    testAfterRefresh: db.getSetting('testAfterRefresh', true),
+    useProxy: db.getSetting('useProxy', true),
+  };
+}
+route('GET', '/api/settings', publicSettings);
+route('PUT', '/api/settings', async ({ body }) => {
+  const b = await body();
+  if (typeof b.tmdbKey === 'string' && !b.tmdbKey.startsWith('••••')) { db.setSetting('tmdbKey', b.tmdbKey.trim()); invalidateCards(); }
+  if (b.autoTestHours !== undefined) db.setSetting('autoTestHours', Math.max(0, Number(b.autoTestHours) || 0));
+  if (b.autoRefreshHours !== undefined) db.setSetting('autoRefreshHours', Math.max(0, Number(b.autoRefreshHours) || 0));
+  if (b.testAfterRefresh !== undefined) db.setSetting('testAfterRefresh', !!b.testAfterRefresh);
+  if (b.useProxy !== undefined) db.setSetting('useProxy', !!b.useProxy);
+  return publicSettings();
+});
+
+// ---------------------------------------------------------------------------
+// Fichiers de l'interface
+// ---------------------------------------------------------------------------
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json',
+};
+const VENDOR: Record<string, string> = {
+  '/vendor/hls.min.js': join(ROOT, 'node_modules/hls.js/dist/hls.min.js'),
+  '/vendor/mpegts.js': join(ROOT, 'node_modules/mpegts.js/dist/mpegts.js'),
+};
+
+function serveStatic(pathname: string, res: ServerResponse): boolean {
+  let file = VENDOR[pathname];
+  if (!file) {
+    const rel = normalize(decodeURIComponent(pathname)).replace(/^([/\\])+/, '');
+    file = join(WEB, rel || 'index.html');
+    if (!file.startsWith(WEB)) return false;
+    if (!existsSync(file) || statSync(file).isDirectory()) file = join(WEB, 'index.html'); // routes de l'appli
+  }
+  if (!existsSync(file)) return false;
+  res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-cache' });
+  createReadStream(file).pipe(res);
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Serveur
+// ---------------------------------------------------------------------------
+export const server = createServer(async (req, res) => {
+  const url = new URL(req.url || '/', 'http://localhost');
+  try {
+    if (url.pathname.startsWith('/api/proxy/')) {
+      const token = url.pathname.split('/')[3] || '';
+      await handleProxy(req, res, token);
+      return;
+    }
+    if (url.pathname.startsWith('/api/')) {
+      for (const r of routes) {
+        if (r.method !== req.method) continue;
+        const m = url.pathname.match(r.re);
+        if (!m) continue;
+        let parsed: any;
+        const body = async () => {
+          if (parsed !== undefined) return parsed;
+          const raw = (await readBody(req, 1024 * 1024)).toString('utf8');
+          try { parsed = raw ? JSON.parse(raw) : {}; } catch { throw new HttpError(400, 'JSON invalide'); }
+          return parsed;
+        };
+        const out = await r.fn({ req, res, params: m.slice(1).map(decodeURIComponent), query: url.searchParams, body });
+        if (!res.headersSent) json(res, 200, out ?? { ok: true });
+        return;
+      }
+      json(res, 404, { error: 'Route inconnue' });
+      return;
+    }
+    if (req.method === 'GET' && serveStatic(url.pathname, res)) return;
+    res.writeHead(404).end();
+  } catch (err) {
+    const status = err instanceof HttpError ? err.status : 500;
+    if (status >= 500) log.error(req.method, url.pathname, err instanceof Error ? err.stack ?? err.message : String(err));
+    if (!res.headersSent) json(res, status, { error: err instanceof Error ? err.message : String(err) });
+    else res.destroy();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Tâches automatiques : rafraîchissement des sources et test des flux
+// ---------------------------------------------------------------------------
+function hoursSince(iso: string | null): number { return iso ? (Date.now() - Date.parse(iso)) / 3.6e6 : Infinity; }
+
+async function scheduler(): Promise<void> {
+  const refreshH = Number(db.getSetting('autoRefreshHours', 12));
+  if (refreshH > 0) {
+    for (const s of db.listSources().filter((x) => x.enabled)) {
+      if (hoursSince(s.lastRefresh) >= refreshH && !svc.isRefreshing(s.id)) await svc.refreshSource(s.id).catch(() => {});
+    }
+  }
+  const testH = Number(db.getSetting('autoTestHours', 24));
+  if (testH > 0 && hoursSince(db.getSetting<string | null>('lastStreamTest', null)) >= testH) await svc.testStreams();
+}
+
+if (process.env.VIDEOFLIX_NO_LISTEN !== '1') {
+  server.listen(PORT, () => log.info(`Vidéoflix prêt sur http://localhost:${PORT}`));
+  setTimeout(() => void scheduler().catch((e) => log.warn('Tâches automatiques :', String(e))), 5000);
+  setInterval(() => void scheduler().catch((e) => log.warn('Tâches automatiques :', String(e))), 15 * 60 * 1000);
+}

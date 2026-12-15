@@ -1,0 +1,43 @@
+// Journal de Vidéoflix : tout passe par mask() pour que la MAC et l'adresse
+// du portail MAG n'apparaissent jamais en clair.
+
+const secrets = new Set<string>();
+
+const MAC_RE = /\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b/gi;
+const MAC_ENC_RE = /\b[0-9a-f]{2}(?:%3a[0-9a-f]{2}){5}\b/gi;
+
+/** Déclare une valeur sensible (adresse de portail, hôte, jeton…) à masquer. */
+export function registerSecret(value: string | undefined | null): void {
+  if (!value) return;
+  const v = value.trim();
+  if (v.length < 4) return;
+  secrets.add(v);
+  try {
+    const u = new URL(v);
+    if (u.host) secrets.add(u.host);
+    if (u.hostname && u.hostname.length >= 4) secrets.add(u.hostname);
+  } catch { /* pas une URL */ }
+}
+
+export function mask(input: unknown): string {
+  let s = typeof input === 'string' ? input : input instanceof Error ? `${input.message}` : safeJson(input);
+  // Les valeurs les plus longues d'abord, pour masquer l'URL complète avant l'hôte.
+  const list = [...secrets].sort((a, b) => b.length - a.length);
+  for (const secret of list) s = s.split(secret).join('[portail]');
+  s = s.replace(MAC_RE, '**:**:**:**:**:**').replace(MAC_ENC_RE, '**%3A**%3A**%3A**%3A**%3A**');
+  return s;
+}
+
+function safeJson(v: unknown): string {
+  try { return JSON.stringify(v); } catch { return String(v); }
+}
+
+function line(level: string, args: unknown[]): string {
+  return `${new Date().toISOString()} ${level} ${args.map(mask).join(' ')}`;
+}
+
+export const log = {
+  info: (...args: unknown[]) => console.log(line('INFO ', args)),
+  warn: (...args: unknown[]) => console.warn(line('WARN ', args)),
+  error: (...args: unknown[]) => console.error(line('ERROR', args)),
+};

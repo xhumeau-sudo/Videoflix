@@ -1,0 +1,11 @@
+services:
+  videoflix:
+    build: .
+    container_name: videoflix
+    restart: unless-stopped
+    ports:
+      - "8100:8100"
+    volumes:
+      - ./data:/data
+    environment:
+      - TZ=Europe/Paris

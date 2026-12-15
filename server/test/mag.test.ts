@@ -1,0 +1,99 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { MagClient, MacRefusedError, MAC_REFUSED, apiCandidates, isValidMac, proposeMac } from '../src/sources/mag.ts';
+import { mask, registerSecret } from '../src/log.ts';
+
+const GOOD_MAC = '00:1A:79:12:34:56';
+
+/** Faux portail Stalker : une seule MAC autorisée, jeton qui expire sur demande. */
+function fakePortal() {
+  const state = { handshakes: 0, macsSeen: new Set<string>(), expireNext: false, token: '' };
+  const server = createServer((req, res) => {
+    const url = new URL(req.url!, 'http://x');
+    if (url.pathname !== '/stalker_portal/server/load.php') { res.writeHead(404).end(); return; }
+    const mac = decodeURIComponent((req.headers.cookie || '').match(/mac=([^;]+)/)?.[1] || '');
+    state.macsSeen.add(mac);
+    const q = Object.fromEntries(url.searchParams);
+    const send = (js: unknown) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ js })); };
+    if (q.action === 'handshake') {
+      state.handshakes++;
+      if (mac !== GOOD_MAC) return send({ token: '' });
+      state.token = `tok${state.handshakes}`;
+      return send({ token: state.token });
+    }
+    if (req.headers.authorization !== `Bearer ${state.token}` || state.expireNext) {
+      state.expireNext = false;
+      res.writeHead(401).end('Authorization failed.');
+      return;
+    }
+    if (q.action === 'get_profile') return send({ id: '1', name: 'abonné', status: 0 });
+    if (q.type === 'itv' && q.action === 'get_genres') return send([{ id: '5', title: 'Info' }]);
+    if (q.type === 'itv' && q.action === 'get_all_channels') return send({ data: [{ id: 10, name: 'Info 24 HD', cmd: 'ffrt http://localhost/ch/10', tv_genre_id: '5', logo: '' }] });
+    if (q.type === 'vod' && q.action === 'get_categories') return send([{ id: '*', title: 'Tout' }, { id: '7', title: 'Films' }]);
+    if (q.type === 'vod' && q.action === 'get_ordered_list') {
+      const p = Number(q.p);
+      const data = p === 1 ? [{ id: 1, name: 'Film A', year: '1960', cmd: 'cmdA' }] : [{ id: 2, name: 'Série B', is_series: '1', series: [1, 2], cmd: 'cmdB' }];
+      return send({ total_items: 2, max_page_items: 1, data });
+    }
+    if (q.type === 'series') return send([]);
+    if (q.action === 'create_link') return send({ cmd: `ffmpeg http://stream.example/${q.cmd}?series=${q.series}` });
+    send(null);
+  });
+  return { server, state };
+}
+
+async function listen(server: Server): Promise<string> {
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+test('MAC : format, préfixe 00:1A:79, une seule proposition', () => {
+  assert.ok(isValidMac(GOOD_MAC));
+  assert.ok(!isValidMac('00:11:22:33:44:55'));
+  assert.match(proposeMac(), /^00:1A:79(:[0-9A-F]{2}){3}$/);
+});
+
+test('adresses de l\'API déduites du portail', () => {
+  assert.deepEqual(apiCandidates('http://h:8080/c/'), ['http://h:8080/portal.php', 'http://h:8080/server/load.php', 'http://h:8080/stalker_portal/server/load.php']);
+  assert.equal(apiCandidates('http://h/stalker_portal/c/')[0], 'http://h/stalker_portal/server/load.php');
+});
+
+test('portail : handshake, profil, catalogue, create_link, jeton renouvelé', async () => {
+  const { server, state } = fakePortal();
+  const base = await listen(server);
+  try {
+    const c = new MagClient({ portal: `${base}/stalker_portal/c/`, mac: GOOD_MAC, model: 'MAG254' });
+    const entries = await c.fetchCatalog();
+    assert.equal(entries.filter((e) => e.kind === 'live').length, 1);
+    assert.equal(entries.find((e) => e.kind === 'live')!.group, 'Info');
+    assert.equal(entries.find((e) => e.kind === 'movie')!.name, 'Film A');
+    assert.equal(entries.filter((e) => e.kind === 'series').length, 2);
+    // Jeton expiré : renouvelé automatiquement.
+    state.expireNext = true;
+    const link = await c.createLink({ cmd: 'cmdA', type: 'vod' });
+    assert.equal(link, 'http://stream.example/cmdA?series=');
+    assert.ok(state.handshakes >= 2);
+    assert.deepEqual([...state.macsSeen], [GOOD_MAC], 'une seule MAC envoyée au portail');
+  } finally { server.close(); }
+});
+
+test('MAC refusée : message clair, aucune autre MAC essayée', async () => {
+  const { server, state } = fakePortal();
+  const base = await listen(server);
+  try {
+    const c = new MagClient({ portal: `${base}/stalker_portal/c/`, mac: '00:1A:79:AA:BB:CC', model: 'MAG250' });
+    await assert.rejects(c.fetchCatalog(), (e: any) => e instanceof MacRefusedError && e.message === MAC_REFUSED);
+    assert.equal(MAC_REFUSED, 'MAC non autorisée : à faire enregistrer chez votre fournisseur');
+    assert.deepEqual([...state.macsSeen], ['00:1A:79:AA:BB:CC']);
+  } finally { server.close(); }
+});
+
+test('journal : MAC et adresse du portail masquées', () => {
+  registerSecret('http://mon-portail.example:8080/c/');
+  const out = mask('Erreur sur http://mon-portail.example:8080/c/ (hôte mon-portail.example:8080) avec 00:1A:79:12:34:56 et 00%3A1A%3A79%3A12%3A34%3A56');
+  assert.ok(!out.includes('mon-portail'));
+  assert.ok(!/00:1A:79/i.test(out));
+  assert.ok(!/00%3A1A/i.test(out));
+});
