@@ -14,7 +14,7 @@ cd videoflix
 docker compose up -d --build
 ```
 
-Les données (base SQLite, fichiers M3U importés, cache TMDB) sont dans `./data`.
+Les données (base SQLite, fichiers M3U importés, cache TMDB) sont dans le volume Docker `videoflix-data`.
 
 Sans Docker : Node.js 22.18 ou plus récent, puis `npm ci && npm start`. Le code TypeScript est exécuté
 directement par Node (aucune étape de compilation).

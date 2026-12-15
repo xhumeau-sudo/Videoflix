@@ -6,7 +6,7 @@ import * as db from './db.ts';
 import type { Kind, SourceType } from './types.ts';
 import { log } from './log.ts';
 import { suggestions } from './sources/suggested.ts';
-import { proposeMac, isValidMac, MAG_MODELS, MacRefusedError } from './sources/mag.ts';
+import { proposeMac, isValidMac, MAG_MODELS, MacRefusedError, MAC_REFUSED } from './sources/mag.ts';
 import { scanLibrary, needsTranscode, getUserData, streamPath, savePosition, setPlayed, jfFetch, resolveUserId, type JellyfinConfig } from './sources/jellyfin.ts';
 import { handleProxy, proxyUrl } from './proxy.ts';
 import * as svc from './services.ts';
@@ -133,7 +133,8 @@ route('PATCH', '/api/sources/:id', async ({ params, body }) => {
   if (b.config !== undefined && src.type !== 'm3u-file') {
     const merged = { ...src.config, ...b.config };
     if (src.type === 'jellyfin' && (!b.config.apiKey || String(b.config.apiKey).startsWith('••••'))) merged.apiKey = src.config.apiKey;
-    patch.config = { ...validateConfig(src.type, merged), ...(src.type === 'jellyfin' && merged.userName === src.config.userName ? { userId: src.config.userId } : {}) };
+    const sameJellyfin = src.type === 'jellyfin' && merged.url === src.config.url && merged.apiKey === src.config.apiKey && (merged.userName || undefined) === (src.config.userName || undefined);
+    patch.config = { ...validateConfig(src.type, merged), ...(sameJellyfin ? { userId: src.config.userId } : {}) };
     svc.forgetSource(id);
   }
   db.updateSource(id, patch);
@@ -186,7 +187,7 @@ function filters(q: URLSearchParams) {
 route('GET', '/api/tabs/:kind', ({ params, query }) => ({ ...tabView(kindParam(params[0]), filters(query)), enriching: enrichmentPending() }));
 route('GET', '/api/tabs/:kind/category/:name', ({ params, query }) => {
   const sort = (['title', 'year', 'rating'].includes(query.get('sort') || '') ? query.get('sort') : 'title') as SortKey;
-  return categoryView(kindParam(params[0]), decodeURIComponent(params[1]), filters(query), sort);
+  return categoryView(kindParam(params[0]), params[1], filters(query), sort);
 });
 route('GET', '/api/search', ({ query }) => searchView(query.get('q') || ''));
 
@@ -424,7 +425,14 @@ async function scheduler(): Promise<void> {
   const refreshH = Number(db.getSetting('autoRefreshHours', 12));
   if (refreshH > 0) {
     for (const s of db.listSources().filter((x) => x.enabled)) {
-      if (hoursSince(s.lastRefresh) >= refreshH && !svc.isRefreshing(s.id)) await svc.refreshSource(s.id).catch(() => {});
+      // Une MAC refusée attend un rafraîchissement manuel : pas de handshakes répétés.
+      if (s.lastError === MAC_REFUSED) continue;
+      const lastAttempt = db.getSetting<string | null>(`lastAttempt:${s.id}`, null);
+      // Après un échec, on attend au moins une heure avant de réessayer.
+      const due = hoursSince(s.lastRefresh) >= refreshH && (!s.lastError || hoursSince(lastAttempt) >= 1);
+      if (!due || svc.isRefreshing(s.id)) continue;
+      db.setSetting(`lastAttempt:${s.id}`, new Date().toISOString());
+      await svc.refreshSource(s.id).catch(() => {});
     }
   }
   const testH = Number(db.getSetting('autoTestHours', 24));

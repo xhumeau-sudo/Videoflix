@@ -91,7 +91,11 @@ async function doRefresh(id: number): Promise<Source> {
       case 'archive': raw = await fetchArchiveFilms(Number(c.maxItems) || 300); break;
       case 'jellyfin': {
         const r = await fetchJellyfinLibrary(c as JellyfinConfig, id);
-        if (r.userId !== c.userId) db.updateSource(id, { config: { ...c, userId: r.userId } });
+        // Relit la config : elle a pu être modifiée pendant le rafraîchissement.
+        const now = db.getSource(id)?.config;
+        if (now && !now.userId && now.url === c.url && now.apiKey === c.apiKey && now.userName === c.userName) {
+          db.updateSource(id, { config: { ...now, userId: r.userId } });
+        }
         raw = r.entries;
         break;
       }
@@ -194,7 +198,7 @@ export async function testStreams(opts: { sourceId?: number; concurrency?: numbe
   } finally {
     testState.running = false;
     testState.finishedAt = new Date().toISOString();
-    db.setSetting('lastStreamTest', testState.finishedAt);
+    if (!opts.sourceId) db.setSetting('lastStreamTest', testState.finishedAt);
     invalidateCatalog();
     log.info(`Test des flux terminé : ${testState.done} testés, ${testState.dead} morts`);
   }

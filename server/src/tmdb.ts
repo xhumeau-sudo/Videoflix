@@ -147,7 +147,11 @@ async function drain(): Promise<void> {
       await lookup(job.itemKey, job.mediaType, job.title, job.year);
     } catch (err) {
       log.warn('TMDB :', job.title, String(err));
-      if (/clé TMDB absente|HTTP 401/.test(String(err))) { queue.length = 0; break; }
+      if (/clé TMDB absente|HTTP 401/.test(String(err))) {
+        for (const j of queue) queued.delete(j.itemKey);
+        queue.length = 0;
+        break;
+      }
     } finally {
       queued.delete(job.itemKey);
     }

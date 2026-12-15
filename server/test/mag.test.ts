@@ -97,3 +97,19 @@ test('journal : MAC et adresse du portail masquées', () => {
   assert.ok(!/00:1A:79/i.test(out));
   assert.ok(!/00%3A1A/i.test(out));
 });
+
+test('portail : catégories VOD inattendues sans perdre la TV en direct', async () => {
+  const { server } = fakePortal();
+  const orig = server.listeners('request')[0] as any;
+  server.removeAllListeners('request');
+  server.on('request', (req, res) => {
+    if (/type=vod/.test(req.url!) && /get_categories/.test(req.url!)) { res.writeHead(200).end(JSON.stringify({ js: {} })); return; }
+    orig(req, res);
+  });
+  const base = await listen(server);
+  try {
+    const c = new MagClient({ portal: `${base}/stalker_portal/c/`, mac: GOOD_MAC, model: 'MAG250' });
+    const entries = await c.fetchCatalog();
+    assert.equal(entries.filter((e) => e.kind === 'live').length, 1);
+  } finally { server.close(); }
+});

@@ -7,12 +7,15 @@ export function stripAccents(s: string): string {
   return s.normalize('NFD').replace(/[̀-ͯ]/g, '');
 }
 
-/** Année entre parenthèses/crochets, ou en fin de titre. */
+/**
+ * Année entre parenthèses/crochets, ou séparée par des points (« le.film.1999.mkv »).
+ * Un nombre nu en fin de titre (« Blade Runner 2049 », « 1917 ») n'est pas une année.
+ */
 export function extractYear(name: string): number | undefined {
-  const m = name.match(/[[(]\s*((?:19|20)\d{2})\s*[\])]/) || name.match(/(?:^|\s|\.)((?:19|20)\d{2})(?:\s*$)/);
+  const m = name.match(/[[(]\s*((?:19|20)\d{2})\s*[\])]/) || name.match(/[._]((?:19|20)\d{2})(?:[._]|$)/);
   if (!m) return undefined;
   const y = Number(m[1]);
-  return y >= 1880 && y <= 2100 ? y : undefined;
+  return y >= 1880 && y <= new Date().getFullYear() + 1 ? y : undefined;
 }
 
 export function detectQuality(text: string): Quality {
@@ -78,9 +81,9 @@ export function cleanTitle(name: string): string {
   s = s.replace(/\[[^\]]*\]/g, ' ').replace(/\((?:19|20)\d{2}\)/g, ' ');
   s = s.replace(/\(([^)]*)\)/g, (all, inner: string) => (detectQuality(inner) || new RegExp(`^${LANG}$`, 'i').test(inner.trim()) ? ' ' : all));
   s = s.replace(/\.(mp4|mkv|avi|m4v|ts|webm)$/i, '');
+  s = s.replace(/[._](?:19|20)\d{2}(?:[._].*)?$/, ''); // « le.film.1999.1080p » : tout ce qui suit l'année
   s = s.replace(/[._]+/g, ' ');
   s = s.replace(QUALITY_TOKENS, ' ');
-  s = s.replace(/\s+(?:19|20)\d{2}\s*$/, ' ');
   s = s.replace(/\s+/g, ' ').trim();
   return s;
 }

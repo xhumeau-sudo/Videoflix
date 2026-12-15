@@ -5,11 +5,12 @@ import { proxyUrl, decodeProxyToken, rewritePlaylist } from '../src/proxy.ts';
 
 openDb(':memory:');
 
-test('adresses du relais signées', () => {
+test('adresses du relais chiffrées et authentifiées', () => {
   const p = proxyUrl('http://cdn/live/index.m3u8', 'mag:1');
   const token = p.split('/')[3];
   assert.deepEqual(decodeProxyToken(token), { u: 'http://cdn/live/index.m3u8', h: 'mag:1' });
   assert.equal(decodeProxyToken(token.slice(0, -2) + 'xx'), null);
+  assert.ok(!Buffer.from(token, 'base64url').toString('latin1').includes('cdn'), 'adresse illisible côté navigateur');
   assert.ok(p.endsWith('/index.m3u8'));
 });
 

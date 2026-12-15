@@ -6,6 +6,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY server/src ./server/src
 COPY web ./web
+RUN mkdir -p /data && chown node:node /data
 VOLUME /data
 EXPOSE 8100
 USER node

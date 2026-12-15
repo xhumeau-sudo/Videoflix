@@ -6,6 +6,10 @@ services:
     ports:
       - "8100:8100"
     volumes:
-      - ./data:/data
+      # Volume nommé : il hérite des droits de /data dans l'image (utilisateur node).
+      - videoflix-data:/data
     environment:
       - TZ=Europe/Paris
+
+volumes:
+  videoflix-data:

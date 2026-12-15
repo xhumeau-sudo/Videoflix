@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
 import { getSetting, setSetting } from './db.ts';
@@ -8,8 +8,9 @@ import { log } from './log.ts';
 /**
  * Relais de lecture : contourne les blocages CORS des flux publics, cache les
  * identifiants (Jellyfin, portail MAG) et réécrit les playlists HLS pour que
- * tous les segments passent aussi par le relais. Les adresses sont signées :
- * le relais ne sert que ce que Vidéoflix a lui-même produit.
+ * tous les segments passent aussi par le relais. Les adresses sont chiffrées
+ * (AES-256-GCM) : le navigateur ne voit jamais l'adresse réelle ni les clés qu'elle
+ * contient, et le relais ne sert que ce que Vidéoflix a lui-même produit.
  */
 
 let secret: Buffer | null = null;
@@ -29,28 +30,39 @@ export function setHeaderProvider(id: string, fn: (() => Record<string, string>)
   if (fn) headerProviders.set(id, fn); else headerProviders.delete(id);
 }
 
-function sign(payload: string): string {
-  return createHmac('sha256', getSecret()).update(payload).digest('base64url').slice(0, 32);
+function key(): Buffer { return createHash('sha256').update(getSecret()).digest(); }
+
+function encrypt(text: string): string {
+  const iv = randomBytes(12);
+  const c = createCipheriv('aes-256-gcm', key(), iv);
+  const body = Buffer.concat([c.update(text, 'utf8'), c.final()]);
+  return Buffer.concat([iv, body, c.getAuthTag()]).toString('base64url');
+}
+
+function decrypt(token: string): string | null {
+  try {
+    const buf = Buffer.from(token, 'base64url');
+    if (buf.length < 29) return null;
+    const d = createDecipheriv('aes-256-gcm', key(), buf.subarray(0, 12));
+    d.setAuthTag(buf.subarray(buf.length - 16));
+    return Buffer.concat([d.update(buf.subarray(12, buf.length - 16)), d.final()]).toString('utf8');
+  } catch { return null; }
 }
 
 export function proxyUrl(target: string, headerSet?: string): string {
-  const payload = Buffer.from(JSON.stringify(headerSet ? { u: target, h: headerSet } : { u: target })).toString('base64url');
+  const token = encrypt(JSON.stringify(headerSet ? { u: target, h: headerSet } : { u: target }));
   let name = 'flux';
   try {
     const last = new URL(target).pathname.split('/').pop() || '';
     if (/\.[a-z0-9]{2,5}$/i.test(last)) name = last.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-60);
   } catch { /* ignore */ }
-  return `/api/proxy/${payload}.${sign(payload)}/${name}`;
+  return `/api/proxy/${token}/${name}`;
 }
 
 export function decodeProxyToken(token: string): { u: string; h?: string } | null {
-  const dot = token.lastIndexOf('.');
-  if (dot < 0) return null;
-  const payload = token.slice(0, dot);
-  const sig = Buffer.from(token.slice(dot + 1));
-  const expected = Buffer.from(sign(payload));
-  if (sig.length !== expected.length || !timingSafeEqual(sig, expected)) return null;
-  try { return JSON.parse(Buffer.from(payload, 'base64url').toString()); } catch { return null; }
+  const text = decrypt(token);
+  if (!text) return null;
+  try { return JSON.parse(text); } catch { return null; }
 }
 
 export function isHlsPlaylist(contentType: string | null, url: string): boolean {
@@ -70,8 +82,9 @@ export function rewritePlaylist(text: string, baseUrl: string, headerSet?: strin
 
 export async function handleProxy(req: IncomingMessage, res: ServerResponse, token: string): Promise<void> {
   const decoded = decodeProxyToken(token);
-  if (!decoded) { res.writeHead(403).end('Adresse non signée'); return; }
-  const headers: Record<string, string> = { 'User-Agent': 'Mozilla/5.0 (Videoflix)', Accept: '*/*' };
+  if (!decoded) { res.writeHead(403).end('Adresse inconnue'); return; }
+  // identity : on relaie les octets tels quels, sans décompression (Content-Length exact).
+  const headers: Record<string, string> = { 'User-Agent': 'Mozilla/5.0 (Videoflix)', Accept: '*/*', 'Accept-Encoding': 'identity' };
   if (decoded.h) Object.assign(headers, headerProviders.get(decoded.h)?.() ?? {});
   if (req.headers.range) headers.Range = String(req.headers.range);
   const ctrl = new AbortController();
@@ -97,11 +110,13 @@ export async function handleProxy(req: IncomingMessage, res: ServerResponse, tok
     return;
   }
   const out: Record<string, string> = {};
+  // fetch décompresse les corps gzip/br : les longueurs d'origine ne correspondent alors plus.
+  const encoded = !!upstream.headers.get('content-encoding');
   for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified']) {
+    if (encoded && (h === 'content-length' || h === 'content-range')) continue;
     const v = upstream.headers.get(h);
     if (v) out[h] = v;
   }
-  if (!out['accept-ranges'] && out['content-length']) out['accept-ranges'] = 'bytes';
   res.writeHead(upstream.status, out);
   if (!upstream.body) { res.end(); return; }
   const stream = Readable.fromWeb(upstream.body as any);

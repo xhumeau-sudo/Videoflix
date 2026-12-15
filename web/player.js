@@ -46,13 +46,19 @@ function playTs(url) {
 
 async function detectType(url) {
   // Type inconnu : on regarde le début de la réponse.
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
   try {
-    const r = await fetch(url, { headers: { Range: 'bytes=0-511' } });
-    const buf = new Uint8Array(await r.arrayBuffer());
+    // Un direct infini ignore souvent Range : on ne lit que le premier morceau.
+    const r = await fetch(url, { headers: { Range: 'bytes=0-511' }, signal: ctrl.signal });
+    const reader = r.body.getReader();
+    const { value } = await reader.read();
+    reader.cancel().catch(() => {});
+    const buf = value || new Uint8Array();
     const head = new TextDecoder().decode(buf.slice(0, 16));
     if (head.includes('#EXTM3U')) return 'hls';
     if (buf[0] === 0x47) return 'ts';
-  } catch {}
+  } catch {} finally { clearTimeout(timer); ctrl.abort(); }
   return 'file';
 }
 

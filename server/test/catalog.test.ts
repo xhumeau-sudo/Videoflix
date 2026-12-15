@@ -37,7 +37,11 @@ test('nom nettoyé pour TMDB et année', () => {
   assert.equal(cleanTitle('FR: Le Grand Bleu (1988) [MULTI] 1080p'), 'Le Grand Bleu');
   assert.equal(cleanTitle('the.matrix.1999.mkv'), 'the matrix');
   assert.equal(extractYear('Le Grand Bleu (1988)'), 1988);
-  assert.equal(extractYear('Nosferatu 1922'), 1922);
+  assert.equal(extractYear('nosferatu.1922.mp4'), 1922);
+  assert.equal(extractYear('Blade Runner 2049'), undefined);
+  assert.equal(extractYear('1917'), undefined);
+  assert.equal(cleanTitle('Blade Runner 2049'), 'Blade Runner 2049');
+  assert.equal(cleanTitle('Heat.1995.1080p.BluRay.mkv'), 'Heat');
   assert.equal(extractYear('France 2'), undefined);
 });
 

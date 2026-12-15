@@ -157,3 +157,17 @@ test('relais : lecture d\'un flux HLS avec playlist réécrite', async () => {
   assert.match(text, /\/api\/proxy\/[^/]+\/index\.m3u8/);
   assert.equal((await fetch(base + '/api/proxy/faux.jeton/x.ts')).status, 403);
 });
+
+test('catégorie contenant « % »', async () => {
+  const r = await call(`/api/tabs/live/category/${encodeURIComponent('Sport 100%')}`);
+  assert.equal(r.status, 200);
+  assert.equal(r.data.category, 'Sport 100%');
+});
+
+test('Jellyfin : changer de serveur oublie l\'ancien utilisateur', async () => {
+  const src = (await call('/api/sources')).data.find((s: any) => s.type === 'jellyfin');
+  assert.ok(src.config.userId);
+  const r = await call(`/api/sources/${src.id}`, { method: 'PATCH', body: { config: { url: 'http://autre-nas:8096' } } });
+  assert.equal(r.data.config.userId, undefined);
+  assert.equal(r.data.config.apiKey, '••••1234', 'la clé existante est conservée');
+});

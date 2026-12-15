@@ -189,7 +189,8 @@ export class MagClient {
     await this.ensureToken();
     const entries: RawEntry[] = [];
 
-    const genres: any[] = (await this.call({ type: 'itv', action: 'get_genres' })) ?? [];
+    const genresRaw: any = await this.call({ type: 'itv', action: 'get_genres' });
+    const genres: any[] = Array.isArray(genresRaw) ? genresRaw : [];
     const genreName = new Map<string, string>(genres.map((g) => [String(g.id), String(g.title)]));
     const all = await this.call({ type: 'itv', action: 'get_all_channels' });
     for (const ch of all?.data ?? []) {
@@ -201,8 +202,8 @@ export class MagClient {
     }
 
     if (opts.vod !== false) {
-      const cats: any[] = (await this.call({ type: 'vod', action: 'get_categories' }).catch(() => [])) ?? [];
-      for (const c of cats) {
+      const cats: any = await this.call({ type: 'vod', action: 'get_categories' }).catch(() => []);
+      for (const c of Array.isArray(cats) ? cats : []) {
         if (String(c.id) === '*') continue;
         const items = await this.paged({ type: 'vod', action: 'get_ordered_list', category: c.id, sortby: 'added', genre: '*' }).catch((e) => { log.warn('MAG VOD', c.title, String(e)); return []; });
         for (const v of items) entries.push(...vodToEntries(v, String(c.title)));
@@ -210,7 +211,7 @@ export class MagClient {
     }
 
     if (opts.series !== false) {
-      const cats: any[] = (await this.call({ type: 'series', action: 'get_categories' }).catch(() => [])) ?? [];
+      const cats: any = await this.call({ type: 'series', action: 'get_categories' }).catch(() => []);
       for (const c of Array.isArray(cats) ? cats : []) {
         if (String(c.id) === '*') continue;
         const shows = await this.paged({ type: 'series', action: 'get_ordered_list', category: c.id, sortby: 'added' }).catch(() => []);
