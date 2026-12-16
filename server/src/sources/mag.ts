@@ -206,13 +206,29 @@ export class MagClient {
     const genres: any[] = Array.isArray(genresRaw) ? genresRaw : [];
     const genreName = new Map<string, string>(genres.map((g) => [String(g.id), String(g.title)]));
     const all = await this.call({ type: 'itv', action: 'get_all_channels' });
-    for (const ch of all?.data ?? []) {
-      if (!ch.cmd) continue; // intitulé de rubrique, rien à lire
+    const vus = new Set<string>();
+    const genresVus = new Set<string>();
+    const ajouter = (ch: any, genre?: string) => {
+      if (!ch?.cmd || vus.has(String(ch.id))) return; // intitulé de rubrique, rien à lire ; ou déjà vue
+      vus.add(String(ch.id));
+      const g = String(ch.tv_genre_id ?? genre ?? '');
+      genresVus.add(g);
       entries.push({
         name: String(ch.name), kind: 'live', url: `mag:itv:${ch.id}`, logo: ch.logo || undefined,
-        group: genreName.get(String(ch.tv_genre_id)), tvgId: ch.xmltv_id || undefined, quality: detectQuality(String(ch.name)) || (ch.hd === '1' || ch.hd === 1 ? 'HD' : ''),
+        group: genreName.get(g), tvgId: ch.xmltv_id || undefined, quality: detectQuality(String(ch.name)) || (ch.hd === '1' || ch.hd === 1 ? 'HD' : ''),
         extra: { cmd: ch.cmd, type: 'itv' },
       });
+    };
+    for (const ch of all?.data ?? []) ajouter(ch);
+    // Rubriques absentes de la liste complète : souvent la rubrique adultes (« censored ») que le portail ne donne
+    // que rubrique par rubrique, comme le fait le vrai boîtier quand on l'ouvre (demande de Xavier, 16/12).
+    for (const g of genres) {
+      const id = String(g.id);
+      if (id === '*' || genresVus.has(id)) continue;
+      verifier();
+      const chs = await this.paged({ type: 'itv', action: 'get_ordered_list', genre: id, sortby: 'number', fav: 0, hd: 0 }, 50)
+        .catch((e) => { if (e instanceof MagStoppedError) throw e; log.warn('MAG rubrique', String(g.title), String(e)); return []; });
+      for (const ch of chs) ajouter(ch, id);
     }
     verifier();
     opts.onProgress?.(entries);

@@ -14,7 +14,7 @@ const GOOD_MAC = '00:1A:79:12:34:56';
 
 /** Faux portail Stalker : une seule MAC autorisée, jeton qui expire sur demande. */
 function fakePortal() {
-  const state = { handshakes: 0, macsSeen: new Set<string>(), expireNext: false, token: '' };
+  const state = { handshakes: 0, macsSeen: new Set<string>(), expireNext: false, token: '', rubriques: [] as string[] };
   const server = createServer((req, res) => {
     const url = new URL(req.url!, 'http://x');
     if (url.pathname !== '/stalker_portal/server/load.php') { res.writeHead(404).end(); return; }
@@ -34,7 +34,11 @@ function fakePortal() {
       return;
     }
     if (q.action === 'get_profile') return send({ id: '1', name: 'abonné', status: 0 });
-    if (q.type === 'itv' && q.action === 'get_genres') return send([{ id: '5', title: 'Info' }]);
+    if (q.type === 'itv' && q.action === 'get_genres') return send([{ id: '*', title: 'Tout' }, { id: '5', title: 'Info' }, { id: '9', title: 'ADULTS | OTT', censored: 1 }]);
+    if (q.type === 'itv' && q.action === 'get_ordered_list') {
+      state.rubriques.push(q.genre);
+      return send(q.genre === '9' ? { total_items: 1, max_page_items: 14, data: [{ id: 90, name: 'Chaîne charme', cmd: 'ffrt http://localhost/ch/90', tv_genre_id: '9' }] } : { total_items: 0, data: [] });
+    }
     if (q.type === 'itv' && q.action === 'get_all_channels') return send({ data: [{ id: 10, name: 'Info 24 HD', cmd: 'ffrt http://localhost/ch/10', tv_genre_id: '5', logo: '' }] });
     if (q.type === 'vod' && q.action === 'get_categories') return send([{ id: '*', title: 'Tout' }, { id: '7', title: 'Films' }]);
     if (q.type === 'vod' && q.action === 'get_ordered_list') {
@@ -71,8 +75,12 @@ test('portail : handshake, profil, catalogue, create_link, jeton renouvelé', as
   try {
     const c = new MagClient({ portal: `${base}/stalker_portal/c/`, mac: GOOD_MAC, model: 'MAG254' });
     const entries = await c.fetchCatalog();
-    assert.equal(entries.filter((e) => e.kind === 'live').length, 1);
+    assert.equal(entries.filter((e) => e.kind === 'live').length, 2);
     assert.equal(entries.find((e) => e.kind === 'live')!.group, 'Info');
+    // Rubrique adultes absente de la liste complète (comme sur le portail Box Maroc) : lue rubrique par rubrique.
+    const charme = entries.find((e) => e.name === 'Chaîne charme');
+    assert.equal(charme?.group, 'ADULTS | OTT', 'rubrique adultes récupérée');
+    assert.deepEqual(state.rubriques, ['9'], 'seules les rubriques absentes sont demandées');
     assert.equal(entries.find((e) => e.kind === 'movie')!.name, 'Film A');
     assert.equal(entries.filter((e) => e.kind === 'series').length, 2);
     // Jeton expiré : renouvelé automatiquement.
@@ -115,7 +123,7 @@ test('portail : catégories VOD inattendues sans perdre la TV en direct', async 
   try {
     const c = new MagClient({ portal: `${base}/stalker_portal/c/`, mac: GOOD_MAC, model: 'MAG250' });
     const entries = await c.fetchCatalog();
-    assert.equal(entries.filter((e) => e.kind === 'live').length, 1);
+    assert.equal(entries.filter((e) => e.kind === 'live').length, 2);
   } finally { server.close(); }
 });
 
@@ -126,7 +134,7 @@ test('portail : chaînes transmises avant la fin du catalogue', async () => {
     const c = new MagClient({ portal: `${base}/stalker_portal/c/`, mac: GOOD_MAC, model: 'MAG351' as any });
     const steps: number[] = [];
     await c.fetchCatalog({ onProgress: (e) => steps.push(e.length) });
-    assert.equal(steps[0], 1, 'la chaîne arrive en premier, seule');
+    assert.equal(steps[0], 2, 'les chaînes (rubrique adultes comprise) arrivent en premier, seules');
     assert.ok(steps.at(-1)! > 1);
   } finally { server.close(); }
 });
