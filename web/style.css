@@ -120,6 +120,14 @@ dialog h2 { margin-top: 0; }
 .progress { height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; max-width: 400px; }
 .progress span { display: block; height: 100%; background: var(--accent); }
 .player-info { display: grid; gap: 2px; min-width: 0; }
+.player-bar .actions { flex-wrap: nowrap; }
+.btn.zap { white-space: nowrap; min-width: 64px; }
+/* Téléphone : titre sur toute la largeur, boutons Ch − / Ch + / Fermer en dessous (sinon le titre est écrasé). */
+@media (max-width: 600px) {
+  .player-bar { flex-wrap: wrap; row-gap: 6px; }
+  .player-info { flex: 1 1 100%; }
+  .player-bar .actions { width: 100%; justify-content: flex-end; }
+}
 #player-origin { overflow-wrap: anywhere; user-select: all; }
 .origin { overflow-wrap: anywhere; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: var(--muted); user-select: all; }
 

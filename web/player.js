@@ -5,6 +5,7 @@ const el = () => document.getElementById('player');
 const video = () => document.getElementById('video');
 // Mémoire tampon des directs : la lecture démarre quand 10 s d'avance sont chargées.
 const BUFFER_SEC = 10;
+let zapper = null, playSeq = 0;
 let hls = null, ts = null, progressTimer = null, imageTimer = null, bufferTimer = null, silenceTimer = null, magTimer = null, current = null;
 
 function cleanup() {
@@ -142,9 +143,15 @@ async function detectType(url) {
   return 'file';
 }
 
-/** Lance la lecture d'un flux (id d'entrée). */
-export async function play(entryId, title) {
+/**
+ * Lance la lecture d'un flux (id d'entrée).
+ * options.zap(sens) : chaîne suivante (+1) ou précédente (−1) pendant un direct ; rend { entryId, title } ou null.
+ */
+export async function play(entryId, title, options = {}) {
+  const seq = ++playSeq;
   cleanup();
+  zapper = options.zap || null;
+  for (const id of ['zap-prev', 'zap-next']) document.getElementById(id).hidden = !zapper;
   showError('');
   document.getElementById('player-restart').hidden = true;
   document.getElementById('player-origin').textContent = '';
@@ -154,12 +161,14 @@ export async function play(entryId, title) {
   try {
     info = await api(`/api/play/${entryId}`, { background: true });
   } catch (err) {
-    showError(err.message);
+    if (seq === playSeq) showError(err.message);
     return;
   }
+  if (seq !== playSeq) return;   // chaîne changée ou lecteur fermé entre-temps
   current = { entryId, info };
   let type = info.type;
   if (type === 'auto') type = await detectType(info.url);
+  if (seq !== playSeq) return;
   const FORMAT = { hls: 'HLS (m3u8)', ts: 'MPEG-TS', file: 'Fichier vidéo' };
   document.getElementById('player-origin').textContent = [info.source, (FORMAT[type] || type) + (info.audioAac ? ' (son converti en AAC)' : ''), info.origin].filter(Boolean).join(' · ');
   const v = video();
@@ -296,16 +305,51 @@ async function report() {
   } catch {}
 }
 
+/**
+ * Chaîne + / chaîne − : on passe directement à la chaîne voisine de la liste d'où l'on vient.
+ * Toujours possible, même si la chaîne en cours ne charge pas ou que le serveur tarde :
+ * chaque appui avance d'une chaîne, la lecture précédente encore en attente est abandonnée.
+ */
+export async function zap(sens) {
+  if (!zapper || el().hidden) return;
+  const z = zapper;
+  const seq = ++playSeq;
+  cleanup();
+  try {
+    const next = await z(sens, (title) => {
+      if (seq !== playSeq) return;
+      document.getElementById('player-title').textContent = title;
+      document.getElementById('player-origin').textContent = '';
+      showError('Chargement de la chaîne…');
+    });
+    if (seq !== playSeq || el().hidden) return;
+    if (next) await play(next.entryId, next.title, { zap: z });
+    else showError('Aucun flux pour cette chaîne. Faites chaîne + ou chaîne −.');
+  } catch (err) {
+    if (seq === playSeq) showError(`${err.message} Faites chaîne + ou chaîne −.`);
+  }
+}
+
 export async function close() {
   await report();
+  playSeq++;
   cleanup();
   current = null;
+  zapper = null;
   el().hidden = true;
   window.dispatchEvent(new Event('player-closed'));
 }
 
 export function initPlayer() {
   document.getElementById('player-close').addEventListener('click', close);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !el().hidden) close(); });
+  document.getElementById('zap-prev').addEventListener('click', () => zap(-1));
+  document.getElementById('zap-next').addEventListener('click', () => zap(1));
+  document.addEventListener('keydown', (e) => {
+    if (el().hidden) return;
+    if (e.key === 'Escape') close();
+    // Télécommande ou clavier : touches chaîne +/−, page haut/bas, + et −.
+    else if (zapper && ['ChannelUp', 'PageUp', '+'].includes(e.key)) { e.preventDefault(); zap(1); }
+    else if (zapper && ['ChannelDown', 'PageDown', '-'].includes(e.key)) { e.preventDefault(); zap(-1); }
+  });
   video().addEventListener('ended', () => report());
 }

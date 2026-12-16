@@ -58,6 +58,34 @@ function setQuery(params) {
 }
 
 // ---------------------------------------------------------------------------
+// Chaîne + / chaîne − : la liste des chaînes affichée au moment du choix sert à zapper.
+// ---------------------------------------------------------------------------
+document.addEventListener('click', (e) => {
+  const a = e.target.closest?.('a.card.live');
+  if (!a) return;
+  const list = [...a.closest('.grid').querySelectorAll('a.card.live')].map((c) => ({
+    key: decodeURIComponent(c.getAttribute('href').replace('#/item/', '')), title: c.dataset.title,
+  }));
+  try { sessionStorage.setItem('vfx:zap', JSON.stringify(list)); } catch {}
+}, true);
+
+/** Fonction de zapping pour le lecteur, ou undefined si la chaîne n'est pas dans une liste. */
+function zapperFor(key) {
+  let list = [];
+  try { list = JSON.parse(sessionStorage.getItem('vfx:zap') || '[]'); } catch {}
+  let i = list.findIndex((c) => c.key === key);
+  if (i < 0 || list.length < 2) return undefined;
+  return async (sens, onTitle) => {
+    i = (i + sens + list.length) % list.length;   // on avance même si la chaîne précédente n'a pas chargé
+    const c = list[i];
+    onTitle(c.title);
+    location.replace(`#/item/${encodeURIComponent(c.key)}`);   // la fiche derrière le lecteur suit la chaîne
+    const d = await api(`/api/item?key=${encodeURIComponent(c.key)}`, { background: true });
+    return d.best ? { entryId: d.best.id, title: d.title } : null;
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Cartes
 // ---------------------------------------------------------------------------
 function card(c) {
@@ -278,7 +306,7 @@ async function renderItem(key) {
     </div>
   </article>${seasonsHtml}`;
 
-  view.querySelectorAll('[data-play]').forEach((b) => b.addEventListener('click', () => play(b.dataset.play, b.dataset.title || d.title)));
+  view.querySelectorAll('[data-play]').forEach((b) => b.addEventListener('click', () => play(b.dataset.play, b.dataset.title || d.title, d.kind === 'live' ? { zap: zapperFor(d.key) } : {})));
   view.querySelectorAll('[data-choose]').forEach((b) => b.addEventListener('click', async () => {
     await api('/api/item/stream', { method: 'POST', body: { key: d.key, entryId: Number(b.dataset.choose), season: b.dataset.season ? Number(b.dataset.season) : undefined, episode: b.dataset.episode ? Number(b.dataset.episode) : undefined } });
     toast('Flux choisi par défaut');
