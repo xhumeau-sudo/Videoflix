@@ -47,3 +47,13 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+// web/mobile.css est embarqué dans l'APK : l'appli l'ajoute à style.css même si le NAS
+// n'a pas encore la version qui le contient.
+def cssMobile = layout.buildDirectory.dir("generated/vfx-assets")
+def copierCssMobile = tasks.register("copierCssMobile", Copy) {
+    from(rootProject.file("../web/mobile.css"))
+    into(cssMobile)
+}
+android.sourceSets.main.assets.srcDir(cssMobile)
+tasks.named("preBuild") { dependsOn(copierCssMobile) }

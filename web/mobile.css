@@ -1,6 +1,7 @@
 /* Téléphone (navigateur ou appli Android) : en-tête compact, plus de place pour les affiches. */
 @media (max-width: 700px) {
-  :root { --gap: 10px; --poster-w: 108px; --logo-w: 132px; }
+  a, button, select { touch-action: manipulation; }
+  :root { --gap: 10px; --poster-w: 100px; --logo-w: 132px; }
   html, body { font-size: 15px; }
   .top { position: static; display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; padding: 10px 12px; }
   .brand { font-size: 19px; }

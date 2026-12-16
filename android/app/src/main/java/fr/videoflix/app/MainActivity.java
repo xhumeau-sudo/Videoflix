@@ -27,6 +27,7 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -37,6 +38,9 @@ import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.TextView;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
@@ -342,6 +346,13 @@ public class MainActivity extends Activity {
         return e;
     }
 
+    private static void copier(InputStream in, ByteArrayOutputStream out) throws java.io.IOException {
+        try (InputStream i = in) {
+            byte[] b = new byte[16384];
+            for (int n; (n = i.read(b)) > 0; ) out.write(b, 0, n);
+        }
+    }
+
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
     private String versionAppli() {
@@ -419,6 +430,8 @@ public class MainActivity extends Activity {
             + "bouton();new MutationObserver(bouton).observe(document.body,{childList:true,subtree:true});"
             + "function suivi(){var v=document.querySelector('video');"
             + "VideoflixAndroid.lecture(!!(v&&!v.paused&&!v.ended));}"
+            + "document.addEventListener('touchstart',function(e){var a=document.activeElement;"
+            + "if(a&&/^(INPUT|TEXTAREA)$/.test(a.tagName)&&!e.target.closest('input,textarea,select,label'))a.blur();},{capture:true,passive:true});"
             + "['play','playing','pause','ended','emptied'].forEach(function(n){document.addEventListener(n,suivi,true);});"
             + "})();";
 
@@ -429,6 +442,30 @@ public class MainActivity extends Activity {
             if (serveur != null && u.toString().startsWith(serveur)) return false;
             try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (ActivityNotFoundException ignore) { }
             return true;
+        }
+
+        /** style.css du serveur + mobile.css embarqué : mise en page téléphone sans attendre le NAS. */
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
+            Uri u = req.getUrl();
+            String base = serveur;
+            if (base == null || !"/style.css".equals(u.getPath()) || !u.toString().startsWith(base)) return null;
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(u.toString()).openConnection();
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(15000);
+                if (c.getResponseCode() != 200) return null;
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                copier(c.getInputStream(), out);
+                out.write("\n".getBytes("UTF-8"));
+                copier(getAssets().open("mobile.css"), out);
+                return new WebResourceResponse("text/css", "UTF-8", new ByteArrayInputStream(out.toByteArray()));
+            } catch (Exception e) {
+                return null; // la WebView chargera style.css normalement
+            } finally {
+                if (c != null) c.disconnect();
+            }
         }
 
         @Override
