@@ -94,7 +94,6 @@ const saveTabCache = (url, data) => { try { localStorage.setItem(`vfx:${url}`, J
 // La liste n'apparaît qu'une fois tous les choix faits.
 const STEPS = { live: ['continent', 'country', 'category', 'quality'], movie: ['category', 'quality'], series: ['category', 'quality'] };
 const STEP_LABELS = { continent: 'Continent', country: 'Pays', category: 'Rubrique', quality: 'Qualité' };
-const STEP_HINTS = { continent: 'Choisis un continent.', country: 'Choisis un pays.', category: 'Choisis une rubrique.', quality: 'Choisis une qualité.' };
 const PAGE = 200;
 function restoreChoices(kind, query) {
   if (STEPS[kind].some((k) => query.has(k))) return;
@@ -122,14 +121,29 @@ function stepSelect(kind, key, options, choices) {
 // Même onglet déjà affiché avec sa liste : on la garde pendant le chargement de la suite (la page ne se replie pas).
 function keepScrollPage(kind) { return view.dataset.tab === KIND_TAB[kind] && !!view.querySelector('.more-btn'); }
 
+// TV en direct : continent et pays fixés dans Paramètres (demande de Xavier, 16/12) ; l'onglet ne montre alors que rubrique et qualité.
+let tvPlace = null;
+async function loadTvPlace() {
+  if (!tvPlace) { try { const s = await api('/api/settings'); tvPlace = { continent: s.tvContinent || '', country: s.tvCountry || '' }; } catch { tvPlace = { continent: '', country: '' }; } }
+  return tvPlace;
+}
+
 async function renderSteps(kind, query) {
   restoreChoices(kind, query);
-  const steps = STEPS[kind];
+  let steps = STEPS[kind];
+  if (kind === 'live') {
+    const place = await loadTvPlace();
+    if (place.continent && place.country) {
+      query.set('continent', place.continent); query.set('country', place.country);
+      steps = steps.filter((k) => k !== 'continent' && k !== 'country');
+    }
+  }
+  const fixed = kind === 'live' && steps.length < STEPS.live.length;
   // Qualité : « Toutes » choisie d'office dès que les choix précédents sont faits (demande de Xavier, 16/12).
   if (!query.get('quality') && steps.slice(0, -1).every((k) => query.get(k))) query.set('quality', 'Toutes');
   const limit = Number(query.get('limit')) || PAGE;
   const qs = new URLSearchParams();
-  for (const k of [...steps, 'sort']) if (query.get(k)) qs.set(k, query.get(k));
+  for (const k of [...(fixed ? ['continent', 'country'] : []), ...steps, 'sort']) if (query.get(k)) qs.set(k, query.get(k));
   if (limit !== PAGE) qs.set('limit', String(limit));
   const url = `/api/tabs/${kind}?${qs}`;
   const draw = (data) => {
@@ -149,14 +163,12 @@ async function renderSteps(kind, query) {
     const items = row?.items ?? [];
     const total = row?.total ?? 0;
     const noun = kind === 'live' ? ['chaîne', 'chaînes'] : ['titre', 'titres'];
-    const where = steps.map((k) => choices[k]).filter((v, i) => v && (kind !== 'live' || i > 0)).join(' · ');
     const sortSel = kind !== 'live' ? `<select id="sort-select" aria-label="Trier par">${[['rating', 'note'], ['title', 'titre'], ['year', 'année']].map(([v, l]) =>
       `<option value="${v}" ${(choices.sort || 'rating') === v ? 'selected' : ''}>Trier par ${l}</option>`).join('')}</select>` : '';
     const more = items.length < total ? `<p><a class="btn more-btn" href="${stepHref(kind, steps[steps.length - 1], choices[steps[steps.length - 1]], choices)}&limit=${limit + PAGE}">Afficher plus (${total - items.length} restants)</a></p>` : '';
-    view.innerHTML = `<div class="page-head"><h1>${KIND_LABEL[kind]}</h1>${where ? `<span class="muted">${esc(where)}</span>` : ''}
-        ${data.enriching ? `<span class="muted small">Fiches en cours de récupération (${data.enriching} restantes)…</span>` : ''}</div>
-      ${bars}
-      ${missing ? `<p class="empty">${missing === 'category' && kind !== 'live' ? 'Choisis une catégorie.' : STEP_HINTS[missing]}</p>`
+    // Pas de titre « Séries · Comédie · Toutes » ni de « Fiches en cours… » : place gagnée (demande de Xavier, 16/12).
+    view.innerHTML = `${bars}
+      ${missing ? '' // pas de phrase « Choisis un pays… » : les listes déroulantes suffisent (demande de Xavier, 16/12)
         : `<div class="row-head"><h2>${total} ${total > 1 ? noun[1] : noun[0]}</h2>${sortSel}</div>
            <div class="grid ${kind === 'live' ? 'live' : ''}">${items.map(card).join('') || `<p class="empty">Aucun ${noun[0]}.</p>`}</div>${more}`}`;
     view.dataset.tab = KIND_TAB[kind];
@@ -169,7 +181,7 @@ async function renderSteps(kind, query) {
   const cached = tabCache(url);
   if (cached) draw(cached);
   else if (keepScrollPage(kind)) view.querySelector('.more-btn')?.replaceWith(Object.assign(document.createElement('span'), { className: 'muted', textContent: 'Chargement…' }));
-  else view.innerHTML = `<div class="page-head"><h1>${KIND_LABEL[kind]}</h1><span class="muted">Chargement…</span></div>`;
+  else view.innerHTML = `<p class="muted">Chargement…</p>`;
   const data = await api(url);
   if (location.hash.replace(/^#\/?/, '').split('?')[0] !== KIND_TAB[kind]) return;
   if (JSON.stringify(data).length < 400000) saveTabCache(url, data);
@@ -553,10 +565,35 @@ async function suggestedDialog() {
 // ---------------------------------------------------------------------------
 // Paramètres
 // ---------------------------------------------------------------------------
+/** Paramètres › TV en direct : continent puis pays, enregistrés sur le serveur dès qu'on les choisit. */
+async function renderTvPlace(el, s) {
+  let continent = s.tvContinent || '', country = s.tvCountry || '';
+  const box = el.querySelector('.steps');
+  const draw = async () => {
+    const geo = (await api(`/api/tabs/live?${new URLSearchParams(continent ? { continent } : {})}`)).geo || {};
+    const opt = (list, cur, none) => `<option value="" ${cur ? '' : 'selected'}>${none}</option>` +
+      (list || []).map((o) => `<option value="${esc(o.name)}" ${cur === o.name ? 'selected' : ''}>${esc(o.name)} (${o.count})</option>`).join('');
+    box.innerHTML = `<label class="step"><span class="geo-label">Continent</span><select id="tv-continent">${opt(geo.continents, continent, 'Choisir dans l\'onglet')}</select></label>
+      ${continent ? `<label class="step"><span class="geo-label">Pays</span><select id="tv-country">${opt(geo.countries, country, 'Choisir…')}</select></label>` : ''}`;
+    const save = async () => {
+      try {
+        await api('/api/settings', { method: 'PUT', body: { tvContinent: continent, tvCountry: country } });
+        tvPlace = { continent, country };
+        toast(continent && country ? `TV en direct : ${country}` : 'TV en direct : continent et pays choisis dans l\'onglet');
+      } catch (err) { toast(err.message, true); }
+    };
+    box.querySelector('#tv-continent').onchange = async (e) => { continent = e.target.value; country = ''; await save(); draw(); };
+    const c = box.querySelector('#tv-country');
+    if (c) c.onchange = async (e) => { country = e.target.value; await save(); };
+  };
+  try { await draw(); } catch (err) { box.innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
+}
+
 async function renderSettings() {
   const s = await api('/api/settings');
   view.innerHTML = `<div class="page-head"><h1>Paramètres</h1></div>
     <section class="panel"><h2>Apparence</h2><div class="themes" id="themes"></div></section>
+    <section class="panel" id="tv-place"><h2>TV en direct</h2><p class="muted small">Continent et pays des chaînes. L'onglet TV en direct ne propose plus ensuite que la rubrique et la qualité.</p><div class="steps"></div></section>
     <section class="panel" id="mag-panel"></section>
     <form id="f" class="panel">
       <h2>Fiches TMDB</h2>
@@ -573,6 +610,7 @@ async function renderSettings() {
     <p class="muted small">Vidéoflix version ${esc(s.version)}. Fiches des films et séries : TMDB (This product uses the TMDB API but is not endorsed or certified by TMDB).</p>`;
   const $ = (id) => view.querySelector(`#${id}`);
   renderThemes($('themes'));
+  renderTvPlace($('tv-place'), s);
   renderMagPanel($('mag-panel'));
   $('f').onsubmit = async (e) => {
     e.preventDefault();

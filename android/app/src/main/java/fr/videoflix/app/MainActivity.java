@@ -27,6 +27,7 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -37,6 +38,9 @@ import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.TextView;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
@@ -342,6 +346,13 @@ public class MainActivity extends Activity {
         return e;
     }
 
+    private static void copier(InputStream in, ByteArrayOutputStream out) throws java.io.IOException {
+        try (InputStream i = in) {
+            byte[] b = new byte[16384];
+            for (int n; (n = i.read(b)) > 0; ) out.write(b, 0, n);
+        }
+    }
+
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
     private String versionAppli() {
@@ -416,9 +427,32 @@ public class MainActivity extends Activity {
             + "var l=VideoflixAndroid.lieu();a.textContent=l==='à distance'?'Serveur : à distance':'Serveur : maison';"
             + "a.title='Adresse du serveur (appli Android)';"
             + "a.addEventListener('click',function(e){e.preventDefault();VideoflixAndroid.reglages();});t.appendChild(a);}"
-            + "bouton();new MutationObserver(bouton).observe(document.body,{childList:true,subtree:true});"
+            + "function molette(){var top=document.querySelector('.top');if(!top||document.getElementById('vfx-molette'))return;"
+            + "var m=document.createElement('button');m.type='button';m.id='vfx-molette';m.setAttribute('aria-label','Réglages');"
+            + "m.innerHTML='<svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">"
+            + "<circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z\"/></svg>';"
+            + "m.addEventListener('click',function(e){e.stopPropagation();de.classList.toggle('vfx-menu');});top.appendChild(m);}"
+            + "document.addEventListener('click',function(e){if(!de.classList.contains('vfx-menu'))return;"
+            + "var t=document.querySelector('.tools');var dans=t&&t.contains(e.target);"
+            + "if(!dans||(e.target.closest&&e.target.closest('a,button')))setTimeout(function(){de.classList.remove('vfx-menu');},0);});"
+            + "function etatMag(){var b=document.getElementById('mag-btn'),m=document.getElementById('vfx-molette');"
+            + "if(b&&m)m.classList.toggle('mag-on',b.classList.contains('mag-on'));}"
+            + "function sansInvite(){document.querySelectorAll('#view p.empty').forEach(function(p){"
+            + "if(/^Choisis (un|une) /.test(p.textContent))p.remove();});"
+            + "if(/^#\\/(live|series|movies)(\\?|$)/.test(location.hash))"
+            + "document.querySelectorAll('#view > .page-head').forEach(function(h){h.remove();});}"
+            + "function majEntete(){bouton();molette();etatMag();sansInvite();}"
+            + "majEntete();new MutationObserver(majEntete).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});"
             + "function suivi(){var v=document.querySelector('video');"
             + "VideoflixAndroid.lecture(!!(v&&!v.paused&&!v.ended));}"
+            + "document.addEventListener('touchstart',function(e){var a=document.activeElement;"
+            + "if(a&&/^(INPUT|TEXTAREA)$/.test(a.tagName)&&!e.target.closest('input,textarea,select,label'))a.blur();},{capture:true,passive:true});"
+            + "var vue=document.getElementById('view'),fin;function charge(c){de.classList.toggle('vfx-charge',c);"
+            + "if(!c)document.querySelectorAll('.vfx-ouvre').forEach(function(x){x.classList.remove('vfx-ouvre');});}"
+            + "document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href^=\"#/\"]');"
+            + "if(!a||a.getAttribute('href')===location.hash)return;if(a.classList.contains('card'))a.classList.add('vfx-ouvre');"
+            + "charge(true);clearTimeout(fin);fin=setTimeout(function(){charge(false);},20000);},true);"
+            + "if(vue)new MutationObserver(function(){clearTimeout(fin);charge(false);}).observe(vue,{childList:true});"
             + "['play','playing','pause','ended','emptied'].forEach(function(n){document.addEventListener(n,suivi,true);});"
             + "})();";
 
@@ -429,6 +463,30 @@ public class MainActivity extends Activity {
             if (serveur != null && u.toString().startsWith(serveur)) return false;
             try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (ActivityNotFoundException ignore) { }
             return true;
+        }
+
+        /** style.css du serveur + mobile.css embarqué : mise en page téléphone sans attendre le NAS. */
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
+            Uri u = req.getUrl();
+            String base = serveur;
+            if (base == null || !"/style.css".equals(u.getPath()) || !u.toString().startsWith(base)) return null;
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(u.toString()).openConnection();
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(15000);
+                if (c.getResponseCode() != 200) return null;
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                copier(c.getInputStream(), out);
+                out.write("\n".getBytes("UTF-8"));
+                copier(getAssets().open("mobile.css"), out);
+                return new WebResourceResponse("text/css", "UTF-8", new ByteArrayInputStream(out.toByteArray()));
+            } catch (Exception e) {
+                return null; // la WebView chargera style.css normalement
+            } finally {
+                if (c != null) c.disconnect();
+            }
         }
 
         @Override
