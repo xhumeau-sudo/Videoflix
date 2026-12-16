@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { proxyUrl, decodeProxyToken, rewritePlaylist, remuxUrl, handleRemux, hasFfmpeg } from '../src/proxy.ts';
+import { proxyUrl, decodeProxyToken, rewritePlaylist, remuxUrl, filmAacUrl, handleRemux, hasFfmpeg } from '../src/proxy.ts';
 
 openDb(':memory:');
 
@@ -55,4 +55,35 @@ test('direct HLS : la même adresse donne toujours le même lien relais (sinon h
   assert.notEqual(proxyUrl('http://cdn/live/seg187429.ts'), proxyUrl('http://cdn/live/seg187430.ts'));
   const pl = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:187429\n#EXTINF:3,\nseg187429.ts\n#EXTINF:3,\nseg187430.ts\n';
   assert.equal(rewritePlaylist(pl, 'http://cdn/live/index.m3u8'), rewritePlaylist(pl, 'http://cdn/live/index.m3u8'));
+});
+
+test('film MKV au son AC3 : image copiée, son converti en AAC, départ à la position demandée', { skip: !hasFfmpeg() && 'ffmpeg absent' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vfx-film-'));
+  const src = join(dir, 'film.mkv');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440',
+    '-t', '6', '-c:v', 'libx264', '-g', '25', '-c:a', 'ac3', src]);
+  const data = readFileSync(src);
+  const upstream: Server = createServer((req, res) => {
+    const m = /bytes=(\d+)-/.exec(req.headers.range || '');
+    const from = m ? Number(m[1]) : 0;
+    res.writeHead(m ? 206 : 200, { 'Content-Type': 'video/x-matroska', 'Accept-Ranges': 'bytes', 'Content-Length': data.length - from,
+      ...(m ? { 'Content-Range': `bytes ${from}-${data.length - 1}/${data.length}` } : {}) });
+    res.end(data.subarray(from));
+  });
+  const app: Server = createServer((req, res) => { void handleRemux(req, res, req.url!.split('/')[3]); });
+  const listen = async (s: Server) => { await new Promise<void>((r) => s.listen(0, '127.0.0.1', r)); return `http://127.0.0.1:${(s.address() as AddressInfo).port}`; };
+  const up = await listen(upstream), base = await listen(app);
+  try {
+    const r = await fetch(base + filmAacUrl(`${up}/vod/leon.mkv`, undefined, 4));
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('content-type'), 'video/mp4');
+    const out = join(dir, 'out.mp4');
+    (await import('node:fs')).writeFileSync(out, Buffer.from(await r.arrayBuffer()));
+    const codecs = [...new Set(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', out]).toString().trim().split(/\s+/))].sort();
+    assert.deepEqual(codecs, ['aac', 'h264']);
+    const dur = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', out]).toString());
+    assert.ok(dur > 1 && dur < 3.6, `départ à 4 s sur 6 (image copiée : depuis l'image clé précédente) : reste 2 à 3 s (obtenu ${dur})`);
+  } finally {
+    upstream.close(); app.close();
+  }
 });

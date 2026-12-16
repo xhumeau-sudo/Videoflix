@@ -9,7 +9,7 @@ import { suggestions } from './sources/suggested.ts';
 import { parseImport, detectFormat } from './sources/table.ts';
 import { proposeMac, isValidMac, MAG_MODELS, MacRefusedError, MAC_REFUSED, lastLinkFailure } from './sources/mag.ts';
 import { scanLibrary, needsTranscode, getUserData, streamPath, savePosition, setPlayed, jfFetch, resolveUserId, type JellyfinConfig } from './sources/jellyfin.ts';
-import { handleProxy, handleRemux, hasFfmpeg, proxyUrl, remuxUrl } from './proxy.ts';
+import { filmAacUrl, handleProxy, handleRemux, hasFfmpeg, proxyUrl, remuxUrl } from './proxy.ts';
 import * as svc from './services.ts';
 import { activerEmulateur, arreterEmulateur, etatEmulateur, initEmulateur, MagStoppedError, priseReglages, setPriseReglages, emulateurActif } from './emulateur.ts';
 import { tabView, categoryView, searchView, invalidateCards, refreshFicheCards, warmCards, type SortKey } from './views.ts';
@@ -307,7 +307,10 @@ function streamType(url: string): 'hls' | 'ts' | 'file' | 'auto' {
   return 'auto';
 }
 
-route('GET', '/api/play/:entryId', async ({ params }) => {
+route('GET', '/api/play/:entryId', async ({ params, query }) => {
+  // ?aac=1&t=… : le lecteur n'entend pas de son (AC3, E-AC3, DTS…) : on relance avec le son converti en AAC.
+  const wantAac = query.get('aac') === '1';
+  const startSec = Math.max(0, Number(query.get('t')) || 0);
   const e = svc.entryById(Number(params[0]));
   if (!e) throw new HttpError(404, 'Flux introuvable');
   const src = db.getSource(e.sourceId);
@@ -318,8 +321,9 @@ route('GET', '/api/play/:entryId', async ({ params }) => {
     const cfg = src.config as JellyfinConfig;
     const userId = cfg.userId ?? await resolveUserId(cfg);
     const id = e.extra!.jellyfinId as string;
-    const [transcode, ud] = await Promise.all([needsTranscode(cfg, userId, id), getUserData(cfg, userId, id).catch(() => ({ positionTicks: 0, played: false }))]);
-    const resumeSec = ud.positionTicks > 0 && !ud.played ? Math.floor(ud.positionTicks / 1e7) : 0;
+    const [needed, ud] = await Promise.all([needsTranscode(cfg, userId, id), getUserData(cfg, userId, id).catch(() => ({ positionTicks: 0, played: false }))]);
+    const transcode = needed || wantAac;
+    const resumeSec = wantAac ? Math.floor(startSec) : ud.positionTicks > 0 && !ud.played ? Math.floor(ud.positionTicks / 1e7) : 0;
     const durationSec = (ud as any).runTimeTicks ? Math.floor((ud as any).runTimeTicks / 1e7) : undefined;
     // Conversion à la volée : la reprise se fait côté Jellyfin (StartTimeTicks), et le lecteur
     // ajoute ce décalage à sa position pour la synchronisation.
@@ -336,6 +340,7 @@ route('GET', '/api/play/:entryId', async ({ params }) => {
       const link = await svc.magClient(src).createLink(e.extra as any);
       // Le lien réel s'affiche dans le lecteur (jamais dans les journaux, où il reste masqué).
       const type = streamType(link) === 'hls' ? 'hls' : streamType(link) === 'file' ? 'file' : 'ts';
+      if (type === 'file' && wantAac && hasFfmpeg()) return filmAac(link, `mag:${src.id}`, startSec, e.name, src.name);
       const aac = type === 'ts' && audioToAac();
       return { url: aac ? remuxUrl(link, `mag:${src.id}`) : proxyUrl(link, `mag:${src.id}`), type, audioAac: aac, title: e.name, origin: link, source: src.name };
     } catch (err) {
@@ -345,9 +350,15 @@ route('GET', '/api/play/:entryId', async ({ params }) => {
   }
 
   const type = streamType(e.url);
+  if ((type === 'file' || type === 'auto') && wantAac && hasFfmpeg()) return filmAac(e.url, undefined, startSec, e.name, src.name);
   const aac = type === 'ts' && audioToAac();
   return { url: aac ? remuxUrl(e.url) : useProxy ? proxyUrl(e.url) : e.url, type, audioAac: aac, title: e.name, origin: e.url, source: src.name };
 });
+
+// Film relancé avec le son converti : le lecteur ajoute offsetSec à sa position (départ à startSec).
+function filmAac(link: string, headerSet: string | undefined, startSec: number, title: string, source: string) {
+  return { url: filmAacUrl(link, headerSet, startSec), type: 'file', audioAac: true, converted: true, offsetSec: Math.floor(startSec), title, origin: link, source };
+}
 
 // Son des directs MPEG-TS converti en AAC (lisible partout) quand ffmpeg est présent.
 function audioToAac(): boolean { return db.getSetting('audioToAac', true) && hasFfmpeg(); }

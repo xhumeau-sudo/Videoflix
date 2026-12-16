@@ -146,6 +146,20 @@ test('choix manuel du flux depuis la fiche', async () => {
   assert.equal(d2.data.manualStream, true);
 });
 
+test('film sans son dans le navigateur (AC3, E-AC3…) : relancé au même endroit avec le son converti en AAC', async () => {
+  const movies = await call('/api/tabs/movie');
+  const card = movies.data.rows.flatMap((r: any) => r.items).find((i: any) => /Nosferatu/.test(i.title));
+  const d = await call(`/api/item?key=${encodeURIComponent(card.key)}`);
+  const m3u = d.data.streams.find((s: any) => !s.nas);
+  const normal = await call(`/api/play/${m3u.id}`);
+  assert.equal(normal.data.type, 'file');
+  assert.ok(!normal.data.converted, 'lecture directe d\'abord');
+  const conv = await call(`/api/play/${m3u.id}?aac=1&t=754`);
+  assert.equal(conv.data.converted, true);
+  assert.equal(conv.data.offsetSec, 754);
+  assert.match(conv.data.url, /^\/api\/remux\/[^/]+\/film\.mp4\?f=mp4&t=754$/);
+});
+
 test('portail MAG : MAC invalide refusée à la saisie', async () => {
   const r = await call('/api/sources', { method: 'POST', body: { name: 'Abonnement', type: 'mag', config: { portal: 'http://p/c/', mac: '11:22:33:44:55:66', model: 'MAG250' } } });
   assert.equal(r.status, 400);

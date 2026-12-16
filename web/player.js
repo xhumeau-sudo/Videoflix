@@ -5,10 +5,12 @@ const el = () => document.getElementById('player');
 const video = () => document.getElementById('video');
 // Mémoire tampon des directs : la lecture démarre quand 10 s d'avance sont chargées.
 const BUFFER_SEC = 10;
-let hls = null, ts = null, progressTimer = null, imageTimer = null, bufferTimer = null, current = null;
+let hls = null, ts = null, progressTimer = null, imageTimer = null, bufferTimer = null, silenceTimer = null, current = null;
 
 function cleanup() {
   clearInterval(progressTimer);
+  clearTimeout(silenceTimer);
+  document.getElementById('player-seek').hidden = true;
   clearTimeout(imageTimer);
   clearTimeout(bufferTimer);
   if (hls) { hls.destroy(); hls = null; }
@@ -166,7 +168,16 @@ export async function play(entryId, title) {
   if (type === 'hls') started = playHls(info.url);
   else if (type === 'ts') started = playTs(info.url);
   if (!started) v.src = info.url;
-  v.onerror = () => { if (Date.now() - lastProgress > 4000) showError('Lecture impossible dans ce navigateur. Essayez un autre flux depuis la fiche.', 'flux'); };
+  v.onerror = () => {
+    if (Date.now() - lastProgress <= 4000) return;
+    // Film refusé par le navigateur (souvent à cause du son) : un essai avec le son converti en AAC.
+    if (type === 'file' && !info.converted && !info.triedAac) { info.triedAac = true; playConverted(entryId, 0); return; }
+    showError('Lecture impossible dans ce navigateur. Essayez un autre flux depuis la fiche.', 'flux');
+  };
+  if (type === 'file') {
+    if (info.converted || info.transcode) showSeek(info);
+    else watchSilence(v, entryId);
+  }
   // Direct sans image 15 s après la mémoire tampon : la chaîne n'envoie rien d'exploitable (souvent côté fournisseur).
   if (type !== 'file') {
     imageTimer = setTimeout(() => {
@@ -186,6 +197,68 @@ export async function play(entryId, title) {
   }
   if (type === 'hls' || type === 'ts') playWhenBuffered(v, entryId);
   else v.play().catch(() => {});
+}
+
+/**
+ * Film qui défile sans son : le navigateur ne sait pas lire la piste audio (AC3, E-AC3, DTS…).
+ * Chrome et Edge comptent les octets audio décodés, Firefox dit s'il y a du son : s'il n'y a rien
+ * après 3 s d'image, on relance au même endroit avec le son converti en AAC par le serveur.
+ */
+function watchSilence(v, entryId) {
+  const check = () => {
+    if (current?.entryId !== entryId || current.info.converted) return;
+    if (v.currentTime < 3 || v.paused) { silenceTimer = setTimeout(check, 1000); return; }
+    const silent = v.webkitAudioDecodedByteCount === 0 || v.mozHasAudio === false;
+    if (silent) playConverted(entryId, (current.info.offsetSec || 0) + v.currentTime);
+  };
+  silenceTimer = setTimeout(check, 1000);
+}
+
+async function playConverted(entryId, fromSec) {
+  const v = video();
+  const known = current?.info?.durationSec || (Number.isFinite(v.duration) ? Math.floor(v.duration) : 0);
+  let info;
+  try {
+    info = await api(`/api/play/${entryId}?aac=1&t=${Math.floor(fromSec)}`, { background: true });
+  } catch (err) { showError(err.message); return; }
+  if (current?.entryId !== entryId) return;
+  if (!info.transcode && !info.converted) return;
+  if (!info.durationSec && known) info.durationSec = known;
+  const jellyfin = current.info.jellyfin;
+  current.info = { ...current.info, ...info, jellyfin, converted: true };
+  v.src = info.url;
+  v.play().catch(() => {});
+  showSeek(current.info);
+  const o = document.getElementById('player-origin');
+  if (!o.textContent.includes('son converti')) o.textContent = o.textContent.replace('Fichier vidéo', 'Fichier vidéo (son converti en AAC)');
+  if (!fromSec) return;
+  toast('Son du film converti en AAC pour ce navigateur');
+}
+
+// Film converti à la volée : le navigateur ne connaît ni la durée ni les positions, on les gère ici.
+function showSeek(info) {
+  const bar = document.getElementById('player-seek');
+  const range = document.getElementById('seek-range');
+  const v = video();
+  if (!info.durationSec) { bar.hidden = true; return; }
+  bar.hidden = false;
+  range.max = String(info.durationSec);
+  document.getElementById('seek-dur').textContent = clock(info.durationSec);
+  let dragging = false;
+  const pos = () => (current?.info?.offsetSec || 0) + v.currentTime;
+  v.ontimeupdate = () => {
+    if (dragging || !current?.info?.converted) return;
+    range.value = String(Math.floor(pos()));
+    document.getElementById('seek-pos').textContent = clock(pos());
+  };
+  range.oninput = () => { dragging = true; document.getElementById('seek-pos').textContent = clock(Number(range.value)); };
+  range.onchange = () => { dragging = false; playConverted(current.entryId, Number(range.value)); };
+}
+
+function clock(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return (h ? `${h}:${String(m).padStart(2, '0')}` : String(m)) + ':' + String(s).padStart(2, '0');
 }
 
 function fmtTime(sec) {

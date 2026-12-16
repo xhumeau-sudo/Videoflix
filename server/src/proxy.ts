@@ -69,6 +69,15 @@ export function remuxUrl(target: string, headerSet?: string): string {
   return proxyUrl(target, headerSet).replace('/api/proxy/', '/api/remux/');
 }
 
+/**
+ * Film (mkv, mp4, avi…) dont le son n'est pas lisible par le navigateur (AC3, E-AC3, DTS…) :
+ * ffmpeg lit le fichier à partir de startSec, copie l'image et convertit le son en AAC stéréo (MP4 fragmenté).
+ */
+export function filmAacUrl(target: string, headerSet: string | undefined, startSec = 0): string {
+  const t = Math.max(0, Math.floor(startSec));
+  return proxyUrl(target, headerSet).replace('/api/proxy/', '/api/remux/').replace(/\/[^/]*$/, '/film.mp4') + `?f=mp4${t ? `&t=${t}` : ''}`;
+}
+
 let ffmpegOk: boolean | null = null;
 /** ffmpeg est-il installé (image Docker) ? Vérifié une seule fois. */
 export function hasFfmpeg(): boolean {
@@ -115,6 +124,11 @@ export async function handleProxy(req: IncomingMessage, res: ServerResponse, tok
     if (suivi.signal.aborted) ctrl.abort();
     suivi.signal.addEventListener('abort', () => ctrl.abort(), { once: true });
     res.on('close', suivi.fin);
+  }
+  const q = new URL(req.url || '/', 'http://localhost').searchParams;
+  if (q.get('f') === 'mp4') {
+    remuxFilm(req, res, decoded.u, headers, Number(q.get('t')) || 0, (stop) => { couperFf = stop; }, () => finSuivi?.());
+    return;
   }
   let upstream: Response;
   try {
@@ -171,6 +185,11 @@ export async function handleRemux(req: IncomingMessage, res: ServerResponse, tok
       res.on('close', suivi.fin);
     } catch { res.writeHead(403).end(MAG_ARRETE); return; }
   }
+  const q = new URL(req.url || '/', 'http://localhost').searchParams;
+  if (q.get('f') === 'mp4') {
+    remuxFilm(req, res, decoded.u, headers, Number(q.get('t')) || 0, (stop) => { couperFf = stop; }, () => finSuivi?.());
+    return;
+  }
   let upstream: Response;
   try {
     upstream = await fetchWithTimeout(decoded.u, { headers, signal: ctrl.signal, timeoutMs: 30000 });
@@ -206,4 +225,26 @@ export async function handleRemux(req: IncomingMessage, res: ServerResponse, tok
   input.pipe(ff.stdin);
   res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Cache-Control': 'no-cache' });
   ff.stdout.pipe(res);
+}
+
+/** Film : ffmpeg lit lui-même l'adresse (requêtes Range, donc départ rapide à startSec). */
+function remuxFilm(req: IncomingMessage, res: ServerResponse, url: string, headers: Record<string, string>, startSec: number,
+  onStop: (stop: () => void) => void, fin: () => void): void {
+  const { 'User-Agent': ua, ...rest } = headers;
+  const extra = Object.entries(rest).map(([k, v]) => `${k}: ${v}\r\n`).join('');
+  const args = ['-hide_banner', '-loglevel', 'error', '-reconnect', '1', '-reconnect_delay_max', '5', '-user_agent', ua];
+  if (extra) args.push('-headers', extra);
+  if (startSec > 0) args.push('-ss', String(startSec));
+  args.push('-i', url, '-map', '0:v:0?', '-map', '0:a:0?', '-sn', '-dn', '-c:v', 'copy', '-c:a', 'aac', '-ac', '2', '-b:a', '192k',
+    '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', 'pipe:1');
+  const ff = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  let stopped = false;
+  const stop = () => { if (stopped) return; stopped = true; ff.kill('SIGKILL'); fin(); };
+  onStop(stop);
+  req.on('close', stop);
+  ff.on('error', (err) => { log.warn('ffmpeg indisponible', String(err)); if (!res.headersSent) res.writeHead(500).end('Conversion impossible'); stop(); });
+  // Les messages d'ffmpeg peuvent contenir l'adresse du flux : on ne les recopie pas dans le journal.
+  ff.stderr.on('data', () => {});
+  ff.on('close', (code) => { if (!res.headersSent) res.writeHead(502).end('Conversion impossible'); stop(); res.end(); if (code && !stopped) log.warn('ffmpeg : film non converti'); });
+  ff.stdout.on('data', (d) => { if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-cache' }); res.write(d); });
 }

@@ -110,6 +110,9 @@ dialog h2 { margin-top: 0; }
 #player[hidden] { display: none; }
 .player-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; background: rgba(0,0,0,.8); }
 #player video { flex: 1; width: 100%; min-height: 0; background: #000; }
+#player-seek { display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: rgba(0,0,0,.8); color: #fff; font-variant-numeric: tabular-nums; }
+#player-seek[hidden] { display: none; }
+#player-seek input { flex: 1; accent-color: var(--accent, #e8b04a); }
 #player-error { position: absolute; top: 45%; left: 0; right: 0; text-align: center; color: #fff; padding: 0 20px; }
 .empty { padding: 40px 0; color: var(--muted); }
 .progress { height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; max-width: 400px; }
