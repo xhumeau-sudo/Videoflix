@@ -44,13 +44,16 @@ export function emulateurActif(): boolean {
 /** Appelé à chaque arrêt (ex. : oublier les jetons du portail). */
 export function surArret(fn: () => void): void { auArret.push(fn); }
 
-/** Toute requête vers le portail passe ici : refusée si l'émulateur est arrêté, interrompue s'il s'arrête en route. */
-export async function viaPortail<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+/**
+ * Toute requête vers le portail passe ici : refusée si l'émulateur est arrêté, interrompue s'il s'arrête en route.
+ * compter = false : requête de fond (guide des programmes) qui ne retarde pas l'arrêt automatique.
+ */
+export async function viaPortail<T>(fn: (signal: AbortSignal) => Promise<T>, compter = true): Promise<T> {
   if (!emulateurActif()) { refusees++; throw new MagStoppedError(); }
   const signal = ctrl.signal;
   enVol++;
   derniereRequete = new Date().toISOString();
-  activite();
+  if (compter) activite();
   try {
     const r = await fn(signal);
     if (signal.aborted) throw new MagStoppedError();
@@ -60,7 +63,7 @@ export async function viaPortail<T>(fn: (signal: AbortSignal) => Promise<T>): Pr
     throw err;
   } finally {
     enVol--;
-    activite();
+    if (compter) activite();
   }
 }
 

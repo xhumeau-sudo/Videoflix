@@ -15,6 +15,7 @@ import * as svc from './services.ts';
 import { activerEmulateur, arreterEmulateur, etatEmulateur, initEmulateur, MagStoppedError, priseReglages, setPriseReglages, emulateurActif, signalerLecture } from './emulateur.ts';
 import { tabView, categoryView, searchView, invalidateCards, refreshFicheCards, warmCards, groupRep, setFavori, estMasque, type SortKey } from './views.ts';
 import { itemDetail } from './detail.ts';
+import { guide } from './epg.ts';
 import { search as tmdbSearch, setEnrichmentListener, enrichmentPending, tmdbEnabled } from './tmdb.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -297,6 +298,13 @@ route('POST', '/api/favoris', async ({ body }) => {
   const b = await body();
   const item = itemOr404(b.key);
   return { key: item.key, favori: setFavori(item.key, !!b.favori) };
+});
+
+// Guide des programmes des chaînes affichées (en cours, à suivre, et la suite pour la fiche).
+route('POST', '/api/guide', async ({ body }) => {
+  const b = await body();
+  const keys = Array.isArray(b.keys) ? b.keys.map(String) : [];
+  return { actif: emulateurActif(), guide: await guide(keys) };
 });
 
 // Correction manuelle de la fiche TMDB.

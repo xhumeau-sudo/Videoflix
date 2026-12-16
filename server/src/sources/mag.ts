@@ -96,13 +96,13 @@ export class MagClient {
     return { 'User-Agent': h['User-Agent'], 'X-User-Agent': h['X-User-Agent'], Cookie: h.Cookie, Referer: h.Referer };
   }
 
-  private async raw(api: string, params: Record<string, string | number>): Promise<any> {
+  private async raw(api: string, params: Record<string, string | number>, compter = true): Promise<any> {
     const qs = new URLSearchParams({ ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])), JsHttpRequest: '1-xml' });
     // Interrupteur de l'émulateur : rien ne part s'il est arrêté, et l'arrêt interrompt la requête en cours.
     const { r, text } = await viaPortail(async (signal) => {
       const r = await fetchWithTimeout(`${api}?${qs}`, { headers: this.headers(), timeoutMs: 20000, signal });
       return { r, text: await r.text() };
-    }).catch((err) => { if (err instanceof MagStoppedError) this.interrompu = true; throw err; });
+    }, compter).catch((err) => { if (err instanceof MagStoppedError) this.interrompu = true; throw err; });
     if (r.status === 401 || r.status === 403 || /authorization failed|access denied|unauthorized/i.test(text.slice(0, 300))) {
       const e: any = new Error(`refus du portail (HTTP ${r.status})`);
       e.auth = true;
@@ -162,16 +162,16 @@ export class MagClient {
   }
 
   /** Appel authentifié ; le jeton est renouvelé automatiquement s'il a expiré. */
-  async call(params: Record<string, string | number>, retry = true): Promise<any> {
+  async call(params: Record<string, string | number>, retry = true, compter = true): Promise<any> {
     if (retry) await this.ensureToken();
     try {
-      return await this.raw(this.api!, params);
+      return await this.raw(this.api!, params, compter);
     } catch (err: any) {
       if (err?.auth && retry) {
         log.warn('Portail MAG : jeton expiré, renouvellement');
         this.tokenAt = 0;
         await this.ensureToken();
-        return await this.raw(this.api!, params);
+        return await this.raw(this.api!, params, compter);
       }
       if (err?.auth) throw new MacRefusedError();
       throw err;
@@ -273,6 +273,11 @@ export class MagClient {
     return entries;
   }
 
+  /** Guide des programmes d'une chaîne : requête de fond, sans compter comme activité de l'émulateur. */
+  async programmes(chId: string, taille = 10): Promise<Programme[]> {
+    return lireProgrammes(await this.call({ type: 'itv', action: 'get_short_epg', ch_id: chId, size: taille }, true, false));
+  }
+
   /**
    * Lien de lecture éphémère (create_link) pour une entrée MAG.
    * Les portails varient : adresse dans js.cmd, js.url ou js lui-même, avec ou sans
@@ -300,6 +305,21 @@ export class MagClient {
     log.warn('Portail MAG : create_link sans adresse lisible', JSON.stringify(responses).slice(0, 400));
     throw new Error('lien de lecture refusé par le portail');
   }
+}
+
+export interface Programme { debut: number; fin: number; titre: string }
+
+/** Programmes en cours et à venir d'une chaîne (secondes depuis 1970, heure universelle). */
+export function lireProgrammes(js: any): Programme[] {
+  const liste: any[] = Array.isArray(js) ? js : Array.isArray(js?.data) ? js.data : [];
+  const out: Programme[] = [];
+  for (const p of liste) {
+    const debut = Number(p?.start_timestamp);
+    const fin = Number(p?.stop_timestamp) || (debut && Number(p?.duration) ? debut + Number(p.duration) : 0);
+    const titre = String(p?.name ?? '').trim();
+    if (debut > 0 && fin > debut && titre) out.push({ debut, fin, titre });
+  }
+  return out.sort((a, b) => a.debut - b.debut);
 }
 
 /** Dernier échec de create_link (pour le diagnostic ; toujours masqué avant affichage). */

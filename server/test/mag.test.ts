@@ -2,9 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { MagClient, MacRefusedError, MAC_REFUSED, apiCandidates, isValidMac, proposeMac } from '../src/sources/mag.ts';
+import { lireProgrammes, MagClient, MacRefusedError, MAC_REFUSED, apiCandidates, isValidMac, proposeMac } from '../src/sources/mag.ts';
 import { mask, registerSecret } from '../src/log.ts';
 import { openDb, setSetting } from '../src/db.ts';
+import { etatEmulateur } from '../src/emulateur.ts';
 
 // Ces tests parlent au faux portail : émulateur MAG activé (arrêté, rien ne part : voir emulateur.test.ts).
 openDb(':memory:');
@@ -14,7 +15,7 @@ const GOOD_MAC = '00:1A:79:12:34:56';
 
 /** Faux portail Stalker : une seule MAC autorisée, jeton qui expire sur demande. */
 function fakePortal() {
-  const state = { handshakes: 0, macsSeen: new Set<string>(), expireNext: false, token: '', rubriques: [] as string[], sansAdultes: false, seriesBloquees: null as Promise<void> | null };
+  const state = { handshakes: 0, macsSeen: new Set<string>(), expireNext: false, token: '', rubriques: [] as string[], sansAdultes: false, seriesBloquees: null as Promise<void> | null, epg: [] as string[] };
   const server = createServer((req, res) => {
     const url = new URL(req.url!, 'http://x');
     if (url.pathname !== '/stalker_portal/server/load.php') { res.writeHead(404).end(); return; }
@@ -48,6 +49,15 @@ function fakePortal() {
       return send({ total_items: 2, max_page_items: 1, data });
     }
     if (q.type === 'series') { if (state.seriesBloquees) { void state.seriesBloquees.then(() => send([])); return; } return send([]); }
+    if (q.type === 'itv' && q.action === 'get_short_epg') {
+      state.epg.push(q.ch_id);
+      const t0 = Math.floor(Date.now() / 1000) - 600;
+      return send([
+        { name: 'Journal', start_timestamp: String(t0), stop_timestamp: String(t0 + 1800), time: '2026-12-16 20:00:00' },
+        { name: 'Météo', start_timestamp: String(t0 + 1800), stop_timestamp: String(t0 + 2100) },
+        { name: '', start_timestamp: String(t0 + 2100), stop_timestamp: String(t0 + 2400) },
+      ]);
+    }
     if (q.action === 'create_link') return send({ cmd: `ffmpeg http://stream.example/${q.cmd}?series=${q.series}` });
     send(null);
   });
@@ -173,4 +183,26 @@ test('rechargement du portail : nouvelles chaînes (rubrique adultes) ajoutées 
     await fin;
     assert.equal(charme(), 1);
   } finally { server.close(); }
+});
+
+test('guide des programmes : en cours puis à suivre, sans compter comme activité de l\'émulateur', async () => {
+  const { server, state } = fakePortal();
+  const base = await listen(server);
+  try {
+    const c = new MagClient({ portal: `${base}/stalker_portal/c/`, mac: GOOD_MAC, model: 'MAG254' });
+    await c.programmes('10');   // ouvre la session (le handshake, lui, compte)
+    const avant = etatEmulateur().arretAutoDansSec!;
+    await new Promise((r) => setTimeout(r, 1100));
+    const progs = await c.programmes('10');
+    assert.deepEqual(progs.map((p) => p.titre), ['Journal', 'Météo'], 'programmes sans titre écartés, dans l\'ordre');
+    assert.ok(progs[0].debut < Date.now() / 1000 && progs[0].fin > Date.now() / 1000, 'le premier est en cours');
+    assert.ok(etatEmulateur().arretAutoDansSec! < avant, 'la demande du guide ne repousse pas l\'arrêt automatique');
+    assert.deepEqual(state.epg, ['10', '10']);
+  } finally { server.close(); }
+});
+
+test('guide des programmes : formats de réponse du portail', () => {
+  assert.deepEqual(lireProgrammes({ data: [{ name: 'A', start_timestamp: 100, duration: 50 }] }), [{ debut: 100, fin: 150, titre: 'A' }]);
+  assert.deepEqual(lireProgrammes(null), []);
+  assert.deepEqual(lireProgrammes([{ name: 'B', start_timestamp: 0, stop_timestamp: 10 }]), []);
 });

@@ -86,6 +86,42 @@ function zapperFor(key) {
 }
 
 // ---------------------------------------------------------------------------
+// Guide des programmes : en cours et à suivre sous les chaînes (petit, tronqué), horaires dans la fiche.
+// ---------------------------------------------------------------------------
+const hhmm = (sec) => new Date(sec * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+const ligneProg = (p, cls) => p ? `<div class="${cls}" title="${esc(`${hhmm(p.debut)} ${p.titre}`)}"><time>${hhmm(p.debut)}</time> ${esc(p.titre)}</div>` : '';
+
+async function chargerGuide(root) {
+  const els = [...root.querySelectorAll('.card-epg[data-guide]:not([data-charge])')];
+  for (const el of els) el.dataset.charge = '1';
+  // Par paquets de 10 : les lignes apparaissent au fur et à mesure.
+  for (let i = 0; i < els.length; i += 10) {
+    const lot = els.slice(i, i + 10).filter((el) => el.isConnected);
+    if (!lot.length) continue;
+    let r;
+    try { r = await api('/api/guide', { method: 'POST', body: { keys: lot.map((el) => el.dataset.guide) }, background: true }); } catch { return; }
+    const now = Date.now() / 1000;
+    for (const el of lot) {
+      const progs = (r.guide[el.dataset.guide] || []).filter((p) => p.fin > now);
+      const enCours = progs[0] && progs[0].debut <= now ? progs[0] : null;
+      const suivant = enCours ? progs[1] : progs[0];
+      el.innerHTML = ligneProg(enCours, 'epg-now') + ligneProg(suivant, 'epg-next');
+    }
+  }
+}
+
+async function guideFiche(el, key) {
+  let r;
+  try { r = await api('/api/guide', { method: 'POST', body: { keys: [key] }, background: true }); } catch { el.remove(); return; }
+  if (!el.isConnected) return;
+  const now = Date.now() / 1000;
+  const progs = (r.guide[key] || []).filter((p) => p.fin > now);
+  el.innerHTML = `<h2>Programmes</h2>${progs.length
+    ? `<ul class="guide-list">${progs.map((p) => `<li class="${p.debut <= now ? 'en-cours' : ''}"><time>${hhmm(p.debut)}</time><span>${esc(p.titre)}</span>${p.debut <= now ? '<span class="badge ok">en cours</span>' : ''}</li>`).join('')}</ul>`
+    : `<p class="muted small">${r.actif ? 'Pas de guide des programmes pour cette chaîne.' : 'Guide des programmes : activez l\'émulateur MAG pour le recevoir.'}</p>`}`;
+}
+
+// ---------------------------------------------------------------------------
 // Cartes
 // ---------------------------------------------------------------------------
 function card(c) {
@@ -94,7 +130,7 @@ function card(c) {
   const sub = c.kind === 'live' ? '' : [c.year, c.rating ? `★ ${c.rating}` : '', c.kind === 'series' && c.episodes ? `${c.episodes} ép.` : ''].filter(Boolean).join(' · ');
   return `<a class="card ${c.kind}" href="#/item/${encodeURIComponent(c.key)}" data-title="${esc(c.title)}">
     <div class="art">${img}<div class="badges">${badges}</div></div>
-    <div class="card-title">${esc(c.title)}</div>${sub ? `<div class="card-sub">${esc(sub)}</div>` : ''}</a>`;
+    <div class="card-title">${esc(c.title)}</div>${sub ? `<div class="card-sub">${esc(sub)}</div>` : ''}${c.kind === 'live' ? `<div class="card-epg" data-guide="${esc(c.key)}"></div>` : ''}</a>`;
 }
 
 /** Barre de filtres (qualité, catégorie, genre), partagée par les onglets et les pages de catégorie. */
@@ -201,6 +237,7 @@ async function renderSteps(kind, query) {
         : `<div class="row-head"><h2>${total} ${total > 1 ? noun[1] : noun[0]}</h2>${sortSel}</div>
            <div class="grid ${kind === 'live' ? 'live' : ''}">${items.map(card).join('') || `<p class="empty">Aucun ${noun[0]}.</p>`}</div>${more}`}`;
     view.dataset.tab = KIND_TAB[kind];
+    if (kind === 'live') chargerGuide(view);
     view.querySelectorAll('select[data-step]').forEach((el) => el.addEventListener('change', () => {
       location.hash = stepHref(kind, el.dataset.step, el.value, choices);
     }));
@@ -231,6 +268,7 @@ async function renderCategory(kind, name, query) {
     ${filterBar(kind, tab.filters, query, { withCategory: false, withSort: true })}
     <div class="grid ${kind === 'live' ? 'live' : ''}">${data.items.map(card).join('') || '<p class="empty">Aucun titre.</p>'}</div>`;
   bindFilters();
+  if (kind === 'live') chargerGuide(view);
 }
 
 // ---------------------------------------------------------------------------
@@ -253,6 +291,7 @@ async function renderSearch(q) {
     <div class="grid ${kind === 'live' ? 'live' : ''}">${data.results[kind].map(card).join('')}</div></section>` : '';
   const body = ['live', 'series', 'movie'].map(section).join('');
   view.innerHTML = `<div class="page-head"><h1>Recherche : « ${esc(q)} »</h1></div>${body || '<p class="empty">Aucun résultat dans vos sources.</p>'}`;
+  chargerGuide(view);
 }
 
 // ---------------------------------------------------------------------------
@@ -302,10 +341,13 @@ async function renderItem(key) {
         ${d.kind !== 'live' ? '<button class="btn" id="fix-meta">Corriger la fiche</button>' : ''}
         ${d.manualStream ? '<button class="btn" id="auto-stream">Revenir au choix automatique</button>' : ''}
       </div>
+      ${d.kind === 'live' ? '<section class="guide" id="guide-fiche"><p class="muted small">Programmes…</p></section>' : ''}
       ${d.kind !== 'series' ? `<section class="streams"><h2>Flux disponibles (${d.streams.length})</h2><table>${streamRows(d.streams, d.best?.id, '')}</table></section>` : ''}
     </div>
   </article>${seasonsHtml}`;
 
+  const gf = view.querySelector('#guide-fiche');
+  if (gf) guideFiche(gf, d.key);
   view.querySelectorAll('[data-play]').forEach((b) => b.addEventListener('click', () => play(b.dataset.play, b.dataset.title || d.title, d.kind === 'live' ? { zap: zapperFor(d.key) } : {})));
   view.querySelectorAll('[data-choose]').forEach((b) => b.addEventListener('click', async () => {
     await api('/api/item/stream', { method: 'POST', body: { key: d.key, entryId: Number(b.dataset.choose), season: b.dataset.season ? Number(b.dataset.season) : undefined, episode: b.dataset.episode ? Number(b.dataset.episode) : undefined } });
