@@ -177,7 +177,10 @@ test('séparateurs décorés et faux « adultes »', async () => {
 test('films érotiques et rubriques adultes du fournisseur rangés dans « Adultes », et seulement là (16/12)', () => {
   assert.deepEqual(computeCategories({ kind: 'movie', genreIds: [18, 10749], groups: ['|FR| EROTIQUE'] }), ['Adultes']);
   assert.deepEqual(computeCategories({ kind: 'movie', groups: ['XXX ADULT +18'], isNew: true }), ['Adultes']);
-  assert.deepEqual(computeCategories({ kind: 'movie', genreIds: [18], groups: ['|FR| DRAME'], title: 'Emmanuelle (film érotique)' }), ['Adultes']);
+  // Le titre ne compte jamais (16/12) : « xXx », « Playboy à saisir » sont des films tout public.
+  assert.deepEqual(computeCategories({ kind: 'movie', genreIds: [28], groups: ['|FR| ACTION 4K'], title: 'xXx : Reactivated' }), ['Action']);
+  assert.deepEqual(computeCategories({ kind: 'movie', genreIds: [35, 10749], groups: ['|FR| COMEDIE'], title: 'Playboy à saisir' }), ['Comédie', 'Romance']);
+  assert.deepEqual(computeCategories({ kind: 'series', genreIds: [18], groups: ['|FR| SERIES'], title: 'Adults' }), ['Drame']);
   assert.deepEqual(computeCategories({ kind: 'movie', genreIds: [16], groups: ['ADULT SWIM'] }), ['Animation']);
   assert.deepEqual(computeCategories({ kind: 'movie', genreIds: [35], groups: ['|FR| COMEDIE'], title: 'Sexy Dance' }), ['Comédie']);
 });

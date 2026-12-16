@@ -60,7 +60,8 @@ export function isAdult(texts: (string | undefined)[]): boolean {
 }
 
 export function computeCategories(opts: { genreIds?: number[]; genreNames?: string[]; groups?: string[]; year?: number; fromArchive?: boolean; isNew?: boolean; kind: 'movie' | 'series'; title?: string }): string[] {
-  if (isAdult([...(opts.groups ?? []), opts.title])) return ['Adultes'];
+  // Seulement la rubrique du fournisseur : un titre comme « xXx » ou « Playboy à saisir » ne dit rien (remarque de Xavier, 16/12).
+  if (isAdult(opts.groups ?? [])) return ['Adultes'];
   const set = new Set<string>([
     ...categoriesFromTmdbGenres(opts.genreIds ?? []),
     ...categoriesFromGenreNames(opts.genreNames ?? []),
