@@ -1,0 +1,57 @@
+# Compile l'appli Android (APK) et la publie dans la release GitHub « android ».
+name: Appli Android
+
+on:
+  push:
+    paths: ["android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Clé de signature (stable, pour installer les mises à jour par-dessus)
+        env:
+          KEYSTORE_B64: ${{ secrets.VFX_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/videoflix.keystore"
+            echo "VFX_KEYSTORE_FILE=$RUNNER_TEMP/videoflix.keystore" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Secret VFX_KEYSTORE_B64 absent : APK signé avec une clé de debug."
+          fi
+
+      - name: Compilation
+        working-directory: android
+        env:
+          VFX_KEYSTORE_PASSWORD: ${{ secrets.VFX_KEYSTORE_PASSWORD }}
+          VFX_VERSION_CODE: ${{ github.run_number }}
+          VFX_VERSION_NAME: 1.0.${{ github.run_number }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Videoflix.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Videoflix-apk
+          path: Videoflix.apk
+
+      - name: Release « android »
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete android --yes --cleanup-tag || true
+          gh release create android Videoflix.apk --target "$GITHUB_SHA" \
+            --title "Appli Android 1.0.${{ github.run_number }}" \
+            --notes "APK Vidéoflix compilé depuis ${GITHUB_REF_NAME} (${GITHUB_SHA::7}). Sur le téléphone : télécharger Videoflix.apk puis l'ouvrir pour l'installer."

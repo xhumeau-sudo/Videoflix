@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Même « V » doré que l'icône de l'appli web (icon.svg), centré dans la zone sûre. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="22" android:translateY="22">
+        <path android:fillColor="#e8b04a" android:pathData="M14,16h9l9,22 9,-22h9L37,48h-10z" />
+    </group>
+</vector>

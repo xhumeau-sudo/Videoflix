@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Videoflix" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#0e0f13</item>
+        <item name="android:colorAccent">#e8b04a</item>
+        <item name="android:statusBarColor">#0e0f13</item>
+        <item name="android:navigationBarColor">#0e0f13</item>
+        <item name="android:windowBackground">#0e0f13</item>
+    </style>
+</resources>
