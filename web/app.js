@@ -707,6 +707,10 @@ async function renderAdultesPanel(el) {
     // Erreurs affichées dans la fenêtre : un toast passerait derrière, et la validation native du navigateur
     // ne s'affiche pas dans l'appli Android (« Valider ne fait rien », 16/12).
     const err = (m) => { const p = dialog.querySelector('#cf-err'); p.textContent = m; p.hidden = !m; };
+    // Dernier chiffre du dernier champ tapé : on valide tout seul (sur le téléphone, le clavier qui se ferme
+    // déplace la fenêtre au moment du toucher et « Valider » ne recevait pas le clic).
+    const dernier = dialog.querySelector(nouveau ? '#n2' : '#code');
+    dernier.addEventListener('input', () => { if (dernier.value.replace(/\D/g, '').length === 4) dialog.querySelector('#cf').requestSubmit(); });
     dialog.querySelector('#cf').onsubmit = async (ev) => {
       ev.preventDefault();
       const v = (id) => (dialog.querySelector(`#${id}`)?.value || '').replace(/\D/g, '');
@@ -845,6 +849,18 @@ magBtn?.addEventListener('click', async () => {
 });
 refreshMagBtn();
 setInterval(refreshMagBtn, 15000);
+
+// Appli Android : son script ferme le clavier dès qu'on touche ailleurs qu'un champ ; dans une fenêtre, la fenêtre
+// se recentre alors sous le doigt et le bouton touché ne reçoit pas le clic. Pas de fermeture du clavier dans une fenêtre.
+// Le bouton touché agit donc dès le contact du doigt, avant que le clavier ne se ferme (« Valider ne fait rien », 16/12).
+window.addEventListener('touchstart', (e) => {
+  if (!e.target.closest?.('dialog')) return;
+  e.stopPropagation();
+  const btn = e.target.closest('button');
+  if (!btn || btn.disabled || e.touches.length > 1) return;
+  e.preventDefault();   // ni perte du focus du champ, ni clavier qui se ferme, ni second clic
+  btn.click();
+}, { capture: true, passive: false });
 
 // Nouvelle version installée sur le NAS : la page se recharge seule (plus besoin de Ctrl+F5), hors lecture en cours.
 let versionChargee = null;
