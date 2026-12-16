@@ -163,14 +163,11 @@ async function renderSteps(kind, query) {
     const items = row?.items ?? [];
     const total = row?.total ?? 0;
     const noun = kind === 'live' ? ['chaîne', 'chaînes'] : ['titre', 'titres'];
-    const where = fixed ? [query.get('country'), ...steps.map((k) => choices[k])].filter(Boolean).join(' · ')
-      : steps.map((k) => choices[k]).filter((v, i) => v && (kind !== 'live' || i > 0)).join(' · ');
     const sortSel = kind !== 'live' ? `<select id="sort-select" aria-label="Trier par">${[['rating', 'note'], ['title', 'titre'], ['year', 'année']].map(([v, l]) =>
       `<option value="${v}" ${(choices.sort || 'rating') === v ? 'selected' : ''}>Trier par ${l}</option>`).join('')}</select>` : '';
     const more = items.length < total ? `<p><a class="btn more-btn" href="${stepHref(kind, steps[steps.length - 1], choices[steps[steps.length - 1]], choices)}&limit=${limit + PAGE}">Afficher plus (${total - items.length} restants)</a></p>` : '';
-    view.innerHTML = `<div class="page-head"><h1>${KIND_LABEL[kind]}</h1>${where ? `<span class="muted">${esc(where)}</span>` : ''}
-        ${data.enriching ? `<span class="muted small">Fiches en cours de récupération (${data.enriching} restantes)…</span>` : ''}</div>
-      ${bars}
+    // Pas de titre « Séries · Comédie · Toutes » ni de « Fiches en cours… » : place gagnée (demande de Xavier, 16/12).
+    view.innerHTML = `${bars}
       ${missing ? '' // pas de phrase « Choisis un pays… » : les listes déroulantes suffisent (demande de Xavier, 16/12)
         : `<div class="row-head"><h2>${total} ${total > 1 ? noun[1] : noun[0]}</h2>${sortSel}</div>
            <div class="grid ${kind === 'live' ? 'live' : ''}">${items.map(card).join('') || `<p class="empty">Aucun ${noun[0]}.</p>`}</div>${more}`}`;
@@ -184,7 +181,7 @@ async function renderSteps(kind, query) {
   const cached = tabCache(url);
   if (cached) draw(cached);
   else if (keepScrollPage(kind)) view.querySelector('.more-btn')?.replaceWith(Object.assign(document.createElement('span'), { className: 'muted', textContent: 'Chargement…' }));
-  else view.innerHTML = `<div class="page-head"><h1>${KIND_LABEL[kind]}</h1><span class="muted">Chargement…</span></div>`;
+  else view.innerHTML = `<p class="muted">Chargement…</p>`;
   const data = await api(url);
   if (location.hash.replace(/^#\/?/, '').split('?')[0] !== KIND_TAB[kind]) return;
   if (JSON.stringify(data).length < 400000) saveTabCache(url, data);
