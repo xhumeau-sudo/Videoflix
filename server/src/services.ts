@@ -124,7 +124,7 @@ async function doRefresh(id: number): Promise<Source> {
             const directs = partial.filter((e) => e.kind === 'live');
             const d = db.replaceEntries(id, finalize(directs, { liveOnly: !!c.liveOnly, frenchOnly: !!c.frenchOnly }).filter((e) => e.kind === 'live'), { partial: true });
             log.info(`Source « ${src.name} » : ${directs.length} chaînes reçues (${d.added} nouvelles), films et séries en cours…`);
-            if (d.added || d.changed) invalidateCatalog({ background: true });
+            invalidateCatalog({ background: true });   // toujours : un écart de comptage ne doit pas cacher les chaînes reçues
             return;
           }
           if (Date.now() - last < 30000) return;

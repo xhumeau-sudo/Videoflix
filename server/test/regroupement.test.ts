@@ -116,6 +116,10 @@ test('contenu adultes : masqué ou affiché avec le code à 4 chiffres, code mod
   assert.throws(() => reglerAdultes({ visibles: true, code: '1234' }), /Code incorrect/);
   reglerAdultes({ visibles: true, code: '4321' });
   assert.equal(charme().length, 1, 'de nouveau affiché');
+  // Chaîne adultes sans pays : la catégorie apparaît même quand un pays est choisi pour la TV.
+  const t = tabView('live', { continent: 'Europe', country: 'France' });
+  assert.ok(t.steps.categories.some((c: any) => c.name === 'Adultes'), 'Adultes proposé avec la France choisie');
+  assert.equal(tabView('live', { continent: 'Europe', country: 'France', category: 'Adultes' }).rows[0]?.items.length, 1);
   // 5 codes faux de suite : bloqué une minute, même avec le bon code.
   for (let i = 0; i < 5; i++) assert.throws(() => reglerAdultes({ visibles: false, code: '9999' }), /Code incorrect/);
   assert.throws(() => reglerAdultes({ visibles: false, code: '4321' }, Date.now() + 1), /Trop d'essais/);

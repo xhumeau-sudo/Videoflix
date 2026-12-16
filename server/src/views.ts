@@ -309,7 +309,8 @@ export function tabView(kind: Kind, f: Filters, rowLimit = 40) {
 function buildTab(kind: Kind, all: Card[], f: Filters, rowLimit: number) {
   // Favoris des chaînes : tous pays confondus.
   const f0 = f;
-  if (f.category === FAVORIS && (f.continent || f.country)) f = { ...f, continent: undefined, country: undefined };
+  // Favoris et Adultes des chaînes : tous pays confondus (les chaînes « For Adults » du portail n'ont pas de pays).
+  if ((f.category === FAVORIS || f.category === 'Adultes') && (f.continent || f.country)) f = { ...f, continent: undefined, country: undefined };
   const filtered = all.filter((c) => matches(c, f));
   // Rubrique choisie : une seule rangée, complète.
   // Catégorie choisie : une seule rangée, triée comme demandé (le nombre affiché est fixé par l'appelant).
@@ -342,9 +343,12 @@ function choiceSteps(kind: Kind, all: Card[], f: Filters) {
   const inCountry = kind !== 'live' ? all : f.country ? all.filter((c) => matches(c, { continent: f.continent, country: f.country })) : [];
   const cats = new Map<string, number>();
   for (const c of inCountry) for (const k of c.categories) cats.set(k, (cats.get(k) ?? 0) + 1);
-  if (kind === 'live') { const n = all.filter((c) => c.fav).length; if (n) cats.set(FAVORIS, n); else cats.delete(FAVORIS); }
+  if (kind === 'live') {
+    const n = all.filter((c) => c.fav).length; if (n) cats.set(FAVORIS, n); else cats.delete(FAVORIS);
+    const a = all.filter((c) => c.categories.includes('Adultes')).length; if (a) cats.set('Adultes', a); else cats.delete('Adultes');
+  }
   const categories = orderCategories([...cats.keys()], kind).map((name) => ({ name, count: cats.get(name)! }));
-  const inCat = f.category === FAVORIS ? all.filter((c) => c.fav) : f.category ? inCountry.filter((c) => c.categories.includes(f.category!)) : [];
+  const inCat = f.category === FAVORIS ? all.filter((c) => c.fav) : f.category === 'Adultes' && kind === 'live' ? all.filter((c) => c.categories.includes('Adultes')) : f.category ? inCountry.filter((c) => c.categories.includes(f.category!)) : [];
   const q = new Map<string, number>();
   for (const c of inCat) { const k = c.quality || NO_QUALITY; q.set(k, (q.get(k) ?? 0) + 1); }
   const qualities = ['4K', 'FHD', 'HD', 'SD', NO_QUALITY].filter((k) => q.has(k)).map((name) => ({ name, count: q.get(name)! }));
