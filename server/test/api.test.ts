@@ -49,7 +49,8 @@ ${up}/series/k101.mkv
     }
     if (u.pathname === '/Items' && u.searchParams.get('IncludeItemTypes') === 'Series') return json({ Items: [{ Id: 'ssssssssssssssss1', Name: 'Kaamelott', ProductionYear: 2005, Genres: ['Comédie'] }] });
     if (u.pathname === '/Items' && u.searchParams.get('IncludeItemTypes') === 'Episode') {
-      return json({ Items: [{ Id: 'eeeeeeeeeeeeeeee1', SeriesId: 'ssssssssssssssss1', SeriesName: 'Kaamelott', ParentIndexNumber: 1, IndexNumber: 1, Name: 'Heat', MediaStreams: [{ Type: 'Video', Height: 576 }] }] });
+      return json({ Items: [{ Id: 'eeeeeeeeeeeeeeee1', SeriesId: 'ssssssssssssssss1', SeriesName: 'Kaamelott', ParentIndexNumber: 1, IndexNumber: 1, Name: 'Heat', MediaStreams: [{ Type: 'Video', Height: 576 }] },
+        { Id: 'oooooooooooooooo1', ParentIndexNumber: 1, IndexNumber: 18, Name: 'Pas encore rattaché' }] });
     }
     if (u.pathname.startsWith('/Items/')) return json({ Id: 'x', RunTimeTicks: 36_000_000_000, UserData: { PlaybackPositionTicks: 6_000_000_000 }, MediaSources: [{ Container: 'mkv', MediaStreams: [{ Type: 'Video', Codec: 'hevc' }, { Type: 'Audio', Codec: 'ac3' }] }] });
     if (u.pathname.startsWith('/UserItems/') || u.pathname.startsWith('/UserPlayedItems/') || u.pathname === '/Library/Refresh') { res.writeHead(204).end(); return; }
@@ -124,6 +125,10 @@ test('Jellyfin : films et séries du NAS prioritaires, conversion à la volée, 
   const prog = await call('/api/jellyfin/progress', { method: 'POST', body: { entryId: detail.data.best.id, positionSec: 3500, durationSec: 3600 } });
   assert.equal(prog.data.played, true);
   assert.ok(jfCalls.some((c) => c.startsWith('POST /UserPlayedItems/')));
+
+  const series = await call('/api/search?q=undefined');
+  assert.equal(series.data.results.series.length, 0, 'épisode non rattaché ignoré');
+  assert.equal((await call('/api/tabs/series')).data.total, 1);
 
   const scan = await call(`/api/sources/${created.data.id}/scan`, { method: 'POST' });
   assert.equal(scan.status, 200);

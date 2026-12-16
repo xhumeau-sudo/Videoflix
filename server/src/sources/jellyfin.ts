@@ -83,9 +83,12 @@ export async function fetchJellyfinLibrary(cfg: JellyfinConfig, sourceId: number
   for (const ep of episodes.Items ?? []) {
     if (ep.ParentIndexNumber == null || ep.IndexNumber == null) continue;
     const show = seriesById.get(ep.SeriesId);
+    // Épisode pas encore rattaché à sa série (analyse Jellyfin en cours) : on l'ignore.
+    const seriesName = ep.SeriesName || show?.Name;
+    if (!seriesName || !ep.SeriesId) continue;
     entries.push({
-      name: `${ep.SeriesName} S${String(ep.ParentIndexNumber).padStart(2, '0')}E${String(ep.IndexNumber).padStart(2, '0')}`,
-      kind: 'series', url: `jellyfin:${ep.Id}`, seriesName: ep.SeriesName, season: ep.ParentIndexNumber,
+      name: `${seriesName} S${String(ep.ParentIndexNumber).padStart(2, '0')}E${String(ep.IndexNumber).padStart(2, '0')}`,
+      kind: 'series', url: `jellyfin:${ep.Id}`, seriesName, season: ep.ParentIndexNumber,
       episode: ep.IndexNumber, episodeTitle: ep.Name, year: show?.ProductionYear,
       logo: `/api/jellyfin/image/${sourceId}/${ep.SeriesId}`, quality: qualityFromHeight(height(ep)),
       extra: { jellyfinId: ep.Id, overview: ep.Overview, userData: ep.UserData, item: show ? itemMeta(show, sourceId) : undefined },
