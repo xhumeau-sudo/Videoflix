@@ -472,7 +472,7 @@ async function renderSettings() {
       <label class="check"><input type="checkbox" id="proxy" ${s.useProxy ? 'checked' : ''}> Faire passer les flux publics par le serveur Vidéoflix (évite les blocages du navigateur)</label>
       <div class="actions"><button class="btn primary">Enregistrer</button></div>
     </form>
-    <p class="muted small">Vidéoflix version ${esc(s.version)}</p>`;
+    <p class="muted small">Vidéoflix version ${esc(s.version)}. Fiches des films et séries : TMDB (This product uses the TMDB API but is not endorsed or certified by TMDB).</p>`;
   const $ = (id) => view.querySelector(`#${id}`);
   $('f').onsubmit = async (e) => {
     e.preventDefault();
