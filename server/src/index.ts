@@ -10,6 +10,7 @@ import { proposeMac, isValidMac, MAG_MODELS, MacRefusedError, MAC_REFUSED, lastL
 import { scanLibrary, needsTranscode, getUserData, streamPath, savePosition, setPlayed, jfFetch, resolveUserId, type JellyfinConfig } from './sources/jellyfin.ts';
 import { handleProxy, handleRemux, hasFfmpeg, proxyUrl, remuxUrl } from './proxy.ts';
 import * as svc from './services.ts';
+import { activerEmulateur, arreterEmulateur, etatEmulateur, initEmulateur, MagStoppedError, priseReglages, setPriseReglages, emulateurActif } from './emulateur.ts';
 import { tabView, categoryView, searchView, invalidateCards, refreshFicheCards, warmCards, type SortKey } from './views.ts';
 import { itemDetail } from './detail.ts';
 import { search as tmdbSearch, setEnrichmentListener, enrichmentPending, tmdbEnabled } from './tmdb.ts';
@@ -317,7 +318,7 @@ route('GET', '/api/play/:entryId', async ({ params }) => {
       const aac = type === 'ts' && audioToAac();
       return { url: aac ? remuxUrl(link, `mag:${src.id}`) : proxyUrl(link, `mag:${src.id}`), type, audioAac: aac, title: e.name, origin: link, source: src.name };
     } catch (err) {
-      if (err instanceof MacRefusedError) throw new HttpError(403, err.message);
+      if (err instanceof MacRefusedError || err instanceof MagStoppedError) throw new HttpError(403, err.message);
       throw new HttpError(502, `Lecture impossible : ${(err as Error).message}`);
     }
   }
@@ -402,6 +403,20 @@ function publicSettings() {
   };
 }
 route('GET', '/api/settings', publicSettings);
+
+// Émulateur MAG : interrupteur, état (connexions restantes) et réglages de la prise Box Maroc (clé jamais renvoyée).
+function etatMag() {
+  const p = priseReglages();
+  return { ...etatEmulateur(), priseUrl: p.url, priseId: p.id, priseCleHint: p.cle ? '••••' + p.cle.slice(-4) : '' };
+}
+route('GET', '/api/mag/emulateur', etatMag);
+route('POST', '/api/mag/emulateur', async ({ body }) => {
+  const b = await body();
+  if (b.prise && typeof b.prise === 'object') setPriseReglages(b.prise);
+  if (b.actif === true) await activerEmulateur();
+  else if (b.actif === false) await arreterEmulateur();
+  return etatMag();
+});
 route('PUT', '/api/settings', async ({ body }) => {
   const b = await body();
   if (typeof b.tmdbKey === 'string' && !b.tmdbKey.startsWith('••••')) { db.setSetting('tmdbKey', b.tmdbKey.trim()); invalidateCards(); }
@@ -495,6 +510,7 @@ async function scheduler(): Promise<void> {
     for (const s of db.listSources().filter((x) => x.enabled)) {
       // Une MAC refusée attend un rafraîchissement manuel : pas de handshakes répétés.
       if (s.lastError === MAC_REFUSED) continue;
+      if (s.type === 'mag' && !emulateurActif()) continue;   // émulateur arrêté : aucun appel au portail
       const lastAttempt = db.getSetting<string | null>(`lastAttempt:${s.id}`, null);
       // Après un échec, on attend au moins une heure avant de réessayer.
       const due = hoursSince(s.lastRefresh) >= refreshH && (!s.lastError || hoursSince(lastAttempt) >= 1);
@@ -509,6 +525,7 @@ async function scheduler(): Promise<void> {
 
 if (process.env.VIDEOFLIX_NO_LISTEN !== '1') {
   server.listen(PORT, () => log.info(`Vidéoflix ${VERSION} prêt sur http://localhost:${PORT}`));
+  initEmulateur();   // émulateur MAG resté actif : l'ordre d'arrêt à la prise Box Maroc reprend tout de suite
   // Catalogue et cartes préparés peu après le démarrage : le premier onglet s'ouvre sans attendre.
   setTimeout(() => { try { svc.getCatalog(); warmCards(); } catch (err) { log.warn('Préparation du catalogue :', String(err)); } }, 3000);
   // Surveillance : blocages du serveur et mémoire, dans le journal.

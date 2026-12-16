@@ -4,6 +4,11 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { MagClient, MacRefusedError, MAC_REFUSED, apiCandidates, isValidMac, proposeMac } from '../src/sources/mag.ts';
 import { mask, registerSecret } from '../src/log.ts';
+import { openDb, setSetting } from '../src/db.ts';
+
+// Ces tests parlent au faux portail : émulateur MAG activé (arrêté, rien ne part : voir emulateur.test.ts).
+openDb(':memory:');
+setSetting('magEmulateur', true);
 
 const GOOD_MAC = '00:1A:79:12:34:56';
 

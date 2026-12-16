@@ -12,6 +12,7 @@ import { buildCatalog, type Item } from './catalog/merge.ts';
 import { fetchText, fetchWithTimeout } from './http.ts';
 import { log, registerSecret } from './log.ts';
 import { setHeaderProvider } from './proxy.ts';
+import { emulateurActif, surArret, MagStoppedError } from './emulateur.ts';
 
 // ---------------------------------------------------------------------------
 // Clients persistants (portail MAG : un client par source, donc un seul jeton)
@@ -28,6 +29,9 @@ export function magClient(src: Source): MagClient {
   setHeaderProvider(`mag:${src.id}`, () => client.playbackHeaders());
   return client;
 }
+
+// Émulateur arrêté : jetons du portail oubliés (le prochain usage refera un handshake, une fois réactivé).
+surArret(() => magClients.clear());
 
 export function forgetSource(id: number): void {
   magClients.delete(id);
@@ -123,7 +127,7 @@ async function doRefresh(id: number): Promise<Source> {
     lastDiffs.set(id, diff);
     log.info(`Source « ${src.name} » rafraîchie : ${raw.length} entrées (+${diff.added} / -${diff.removed})`);
   } catch (err) {
-    const msg = err instanceof MacRefusedError ? err.message : `Échec du rafraîchissement : ${err instanceof Error ? err.message : String(err)}`;
+    const msg = err instanceof MacRefusedError || err instanceof MagStoppedError ? err.message : `Échec du rafraîchissement : ${err instanceof Error ? err.message : String(err)}`;
     db.markRefreshed(id, msg);
     log.warn(`Source « ${src.name} » :`, msg);
     throw new Error(msg);
@@ -150,7 +154,8 @@ export function updateState(): UpdateState { return update; }
 /** Recharge toutes les sources actives ; seules les différences sont écrites, et les fiches des nouveautés passent en premier. */
 export function updateAll(): UpdateState {
   if (update.running) return update;
-  const sources = db.listSources().filter((s) => s.enabled);
+  // Émulateur MAG arrêté : le portail n'est pas interrogé (la liste en cache reste affichée).
+  const sources = db.listSources().filter((s) => s.enabled && (s.type !== 'mag' || emulateurActif()));
   const state: UpdateState = {
     running: true, startedAt: new Date().toISOString(), finishedAt: null,
     sources: sources.map((s) => ({ id: s.id, name: s.name, state: 'en cours' })), added: { live: 0, movie: 0, series: 0 }, removed: 0,

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { RawEntry } from '../types.ts';
 import { fetchWithTimeout } from '../http.ts';
+import { viaPortail, MagStoppedError } from '../emulateur.ts';
 import { log, registerSecret } from '../log.ts';
 import { detectQuality } from '../catalog/normalize.ts';
 
@@ -61,6 +62,8 @@ export class MagClient {
   private sn: string;
   private deviceId: string;
   private refreshing: Promise<void> | null = null;
+  /** Émulateur arrêté pendant un chargement : le catalogue partiel ne doit jamais remplacer celui en cache. */
+  private interrompu = false;
   static TOKEN_TTL_MS = 30 * 60 * 1000;
 
   constructor(cfg: MagConfig) {
@@ -95,8 +98,11 @@ export class MagClient {
 
   private async raw(api: string, params: Record<string, string | number>): Promise<any> {
     const qs = new URLSearchParams({ ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])), JsHttpRequest: '1-xml' });
-    const r = await fetchWithTimeout(`${api}?${qs}`, { headers: this.headers(), timeoutMs: 20000 });
-    const text = await r.text();
+    // Interrupteur de l'émulateur : rien ne part s'il est arrêté, et l'arrêt interrompt la requête en cours.
+    const { r, text } = await viaPortail(async (signal) => {
+      const r = await fetchWithTimeout(`${api}?${qs}`, { headers: this.headers(), timeoutMs: 20000, signal });
+      return { r, text: await r.text() };
+    }).catch((err) => { if (err instanceof MagStoppedError) this.interrompu = true; throw err; });
     if (r.status === 401 || r.status === 403 || /authorization failed|access denied|unauthorized/i.test(text.slice(0, 300))) {
       const e: any = new Error(`refus du portail (HTTP ${r.status})`);
       e.auth = true;
@@ -125,6 +131,7 @@ export class MagClient {
         registerSecret(this.token);
         break;
       } catch (err: any) {
+        if (err instanceof MagStoppedError) throw err;
         if (err?.auth) refused = true;
         else lastErr = err;
       }
@@ -190,6 +197,8 @@ export class MagClient {
    * chaque catégorie), pour que l'appli affiche le contenu sans attendre la fin.
    */
   async fetchCatalog(opts: { vod?: boolean; series?: boolean; onProgress?: (entries: RawEntry[]) => void } = {}): Promise<RawEntry[]> {
+    this.interrompu = false;
+    const verifier = () => { if (this.interrompu) throw new MagStoppedError(); };
     await this.ensureToken();
     const entries: RawEntry[] = [];
 
@@ -205,6 +214,7 @@ export class MagClient {
         extra: { cmd: ch.cmd, type: 'itv' },
       });
     }
+    verifier();
     opts.onProgress?.(entries);
 
     if (opts.vod !== false) {
@@ -213,6 +223,7 @@ export class MagClient {
         if (String(c.id) === '*') continue;
         const items = await this.paged({ type: 'vod', action: 'get_ordered_list', category: c.id, sortby: 'added', genre: '*' }).catch((e) => { log.warn('MAG VOD', c.title, String(e)); return []; });
         for (const v of items) entries.push(...vodToEntries(v, String(c.title)));
+        verifier();
         opts.onProgress?.(entries);
       }
     }
@@ -223,6 +234,7 @@ export class MagClient {
         if (String(c.id) === '*') continue;
         const shows = await this.paged({ type: 'series', action: 'get_ordered_list', category: c.id, sortby: 'added' }).catch(() => []);
         for (const show of shows) {
+          verifier();
           const seasons = await this.paged({ type: 'series', action: 'get_ordered_list', movie_id: show.id, season_id: 0, episode_id: 0 }, 20).catch(() => []);
           for (const s of seasons) {
             const seasonNo = Number(s.season_number ?? String(s.name ?? '').match(/\d+/)?.[0] ?? 1);
@@ -236,9 +248,11 @@ export class MagClient {
             }
           }
         }
+        verifier();
         opts.onProgress?.(entries);
       }
     }
+    verifier();
     return entries;
   }
 
@@ -258,7 +272,7 @@ export class MagClient {
       const js = await this.call({
         type: extra.type, action: 'create_link', cmd, series: extra.series ?? '', forced_storage: 'undefined',
         disable_ad: 0, download: 0, force_ch_link_check: 0,
-      }).catch((err) => { if (err instanceof MacRefusedError) throw err; return { error: String(err) }; });
+      }).catch((err) => { if (err instanceof MacRefusedError || err instanceof MagStoppedError) throw err; return { error: String(err) }; });
       responses.push(js);
       const url = linkFromResponse(js);
       if (url) { registerSecret(url); return url; }

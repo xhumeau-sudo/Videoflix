@@ -1,0 +1,156 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer, type Server } from 'node:http';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { openDb, setSetting } from '../src/db.ts';
+import { MagClient } from '../src/sources/mag.ts';
+import { proxyUrl, remuxUrl, handleProxy, handleRemux, hasFfmpeg } from '../src/proxy.ts';
+import { activerEmulateur, arreterEmulateur, etatEmulateur, MagStoppedError, setPriseReglages, stopPrise } from '../src/emulateur.ts';
+
+// Interrupteur de l'émulateur MAG (16/12) : arrêté, plus AUCUNE requête vers le portail et les lectures en cours
+// sont coupées ; actif, un ordre d'arrêt part vers la prise Box Maroc (Maison Plaisir) dès l'activation puis toutes les 30 s.
+
+openDb(':memory:');
+const MAC = '00:1A:79:12:34:56';
+const servers: Server[] = [];
+const listen = async (s: Server) => { servers.push(s); await new Promise<void>((r) => s.listen(0, '127.0.0.1', r)); return `http://127.0.0.1:${(s.address() as AddressInfo).port}`; };
+after(() => { stopPrise(); for (const s of servers) { s.closeAllConnections?.(); s.close(); } });
+
+/** Faux portail : compte les requêtes ; `lent` retient la réponse ; /flux envoie des octets sans fin. */
+let ts: Buffer = Buffer.alloc(188 * 10, 0x47);
+if (hasFfmpeg()) {
+  const f = join(mkdtempSync(join(tmpdir(), 'vfx-emu-')), 'in.ts');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440',
+    '-t', '2', '-c:v', 'libx264', '-g', '25', '-c:a', 'ac3', '-f', 'mpegts', f]);
+  ts = readFileSync(f);
+}
+
+function portail(opts: { lent?: boolean } = {}) {
+  const st = { requetes: 0, fluxOuverts: 0 };
+  const srv = createServer((req, res) => {
+    st.requetes++;
+    if (req.url!.startsWith('/flux')) {
+      st.fluxOuverts++;
+      res.writeHead(200, { 'Content-Type': 'video/mp2t' });
+      let i = 0;
+      const t = setInterval(() => { res.write(ts.subarray(i, i + 188 * 50)); i = (i + 188 * 50) % ts.length; }, 20);
+      res.on('close', () => { clearInterval(t); st.fluxOuverts--; });
+      return;
+    }
+    const q = Object.fromEntries(new URL(req.url!, 'http://x').searchParams);
+    const send = () => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ js: q.action === 'handshake' ? { token: 't1' } : { id: '1' } })); };
+    if (opts.lent) setTimeout(send, 3000); else send();
+  });
+  return { srv, st };
+}
+
+/** Faux Vidéoflix : seulement le relais. */
+async function relais() {
+  return listen(createServer((req, res) => {
+    const token = req.url!.split('/')[3];
+    void (req.url!.startsWith('/api/remux/') ? handleRemux(req, res, token) : handleProxy(req, res, token));
+  }));
+}
+
+test('émulateur arrêté par défaut : aucune requête ne part vers le portail', async () => {
+  const { srv, st } = portail();
+  const url = await listen(srv);
+  assert.equal(etatEmulateur().actif, false);
+  const c = new MagClient({ portal: `${url}/c/`, mac: MAC, model: 'MAG351' });
+  await assert.rejects(c.authenticate(), MagStoppedError);
+  assert.equal(st.requetes, 0);
+  assert.ok(etatEmulateur().refuseesDepuisArret >= 1);
+});
+
+test('arrêt pendant une requête au portail : interrompue tout de suite, 0 connexion restante', async () => {
+  const { srv } = portail({ lent: true });
+  const url = await listen(srv);
+  setSetting('magEmulateur', true);
+  const c = new MagClient({ portal: `${url}/c/`, mac: MAC, model: 'MAG351' });
+  const enCours = c.authenticate();
+  const refus = assert.rejects(enCours, MagStoppedError);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(etatEmulateur().requetesEnCours >= 1, true);
+  const t0 = Date.now();
+  const etat = await arreterEmulateur();
+  await refus;
+  assert.ok(Date.now() - t0 < 1500, 'pas d\'attente de la réponse du portail');
+  assert.equal(etat.connexions, 0);
+  assert.equal(etat.coupe, true);
+});
+
+test('arrêt : lecture relayée du portail coupée net, et refusée ensuite', async () => {
+  const { srv, st } = portail();
+  const url = await listen(srv);
+  const base = await relais();
+  setSetting('magEmulateur', true);
+  const lien = proxyUrl(`${url}/flux/1.ts`, 'mag:1');
+  const r = await fetch(base + lien);
+  assert.equal(r.status, 200);
+  const lecteur = r.body!.getReader();
+  await lecteur.read();
+  assert.equal(etatEmulateur().lecturesEnCours, 1);
+  const etat = await arreterEmulateur();
+  assert.equal(etat.lecturesEnCours, 0);
+  assert.equal(etat.coupe, true);
+  await assert.rejects(async () => { for (;;) { const x = await lecteur.read(); if (x.done) throw new Error('fin'); } });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(st.fluxOuverts, 0, 'plus aucune connexion vers le fournisseur');
+  const avant = st.requetes;
+  const encore = await fetch(base + lien);
+  assert.equal(encore.status, 403);
+  assert.equal(st.requetes, avant, 'refusé sans contacter le fournisseur');
+});
+
+test('arrêt : conversion ffmpeg d\'un flux du portail coupée aussi', { skip: !hasFfmpeg() && 'ffmpeg absent' }, async () => {
+  const { srv, st } = portail();
+  const url = await listen(srv);
+  const base = await relais();
+  setSetting('magEmulateur', true);
+  const r = await fetch(base + remuxUrl(`${url}/flux/2.ts`, 'mag:1'));
+  assert.equal(r.status, 200);
+  await new Promise((res) => setTimeout(res, 200));
+  assert.equal(etatEmulateur().lecturesEnCours, 1);
+  const etat = await arreterEmulateur();
+  assert.equal(etat.connexions, 0);
+  await r.body?.cancel().catch(() => {});
+  await new Promise((res) => setTimeout(res, 200));
+  assert.equal(st.fluxOuverts, 0);
+});
+
+test('activation : ordre d\'arrêt envoyé à la prise Box Maroc avec la clé, arrêt de l\'envoi à l\'arrêt', async () => {
+  const recus: { url: string; cle: string | undefined; methode: string }[] = [];
+  const maison = await listen(createServer((req, res) => {
+    recus.push({ url: req.url!, cle: req.headers['x-service-key'] as string | undefined, methode: req.method! });
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id: 'prise-box', on: false }));
+  }));
+  setPriseReglages({ url: maison, id: 'prise-box', cle: 'k'.repeat(40) });
+  const etat = await activerEmulateur();
+  assert.equal(etat.actif, true);
+  assert.deepEqual(recus, [{ url: '/api/ext/prises/prise-box/eteindre', cle: 'k'.repeat(40), methode: 'POST' }]);
+  assert.ok(etat.prise.dernierSucces);
+  assert.equal(etat.prise.derniereErreur, null);
+  await arreterEmulateur();
+  assert.equal(etatEmulateur().actif, false);
+});
+
+test('prise injoignable : l\'erreur est visible dans l\'état', async () => {
+  setPriseReglages({ url: 'http://127.0.0.1:9', cle: 'k'.repeat(40) });
+  const etat = await activerEmulateur();
+  assert.ok(etat.prise.derniereErreur);
+  assert.equal(etat.prise.echecsDeSuite, 1);
+  await arreterEmulateur();
+});
+
+test('arrêt pendant le chargement du catalogue : jamais de liste partielle à la place du cache', async () => {
+  const { srv } = portail();
+  const url = await listen(srv);
+  setSetting('magEmulateur', true);
+  const c = new MagClient({ portal: `${url}/c/`, mac: MAC, model: 'MAG351' });
+  let progres = 0;
+  await assert.rejects(c.fetchCatalog({ onProgress: () => { if (progres++ === 0) void arreterEmulateur(); } }), MagStoppedError);
+});

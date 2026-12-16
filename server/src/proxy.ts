@@ -5,6 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { getSetting, setSetting } from './db.ts';
 import { fetchWithTimeout } from './http.ts';
 import { log } from './log.ts';
+import { suivreFlux, MAG_ARRETE } from './emulateur.ts';
 
 /**
  * Relais de lecture : contourne les blocages CORS des flux publics, cache les
@@ -104,6 +105,14 @@ export async function handleProxy(req: IncomingMessage, res: ServerResponse, tok
   if (req.headers.range) headers.Range = String(req.headers.range);
   const ctrl = new AbortController();
   req.on('close', () => ctrl.abort());
+  // Flux du portail MAG : refusé si l'émulateur est arrêté, coupé net s'il s'arrête pendant la lecture.
+  if (decoded.h?.startsWith('mag:')) {
+    let suivi;
+    try { suivi = suivreFlux(() => { ctrl.abort(); res.destroy(); }); } catch { res.writeHead(403).end(MAG_ARRETE); return; }
+    if (suivi.signal.aborted) ctrl.abort();
+    suivi.signal.addEventListener('abort', () => ctrl.abort(), { once: true });
+    res.on('close', suivi.fin);
+  }
   let upstream: Response;
   try {
     upstream = await fetchWithTimeout(decoded.u, { headers, signal: ctrl.signal, timeoutMs: 30000 });
@@ -149,10 +158,21 @@ export async function handleRemux(req: IncomingMessage, res: ServerResponse, tok
   const headers: Record<string, string> = { 'User-Agent': 'Mozilla/5.0 (Videoflix)', Accept: '*/*', 'Accept-Encoding': 'identity' };
   if (decoded.h) Object.assign(headers, headerProviders.get(decoded.h)?.() ?? {});
   const ctrl = new AbortController();
+  let couperFf: (() => void) | null = null;
+  let finSuivi: (() => void) | null = null;
+  if (decoded.h?.startsWith('mag:')) {
+    try {
+      const suivi = suivreFlux(() => { ctrl.abort(); couperFf?.(); res.destroy(); });
+      finSuivi = suivi.fin;
+      suivi.signal.addEventListener('abort', () => ctrl.abort(), { once: true });
+      res.on('close', suivi.fin);
+    } catch { res.writeHead(403).end(MAG_ARRETE); return; }
+  }
   let upstream: Response;
   try {
     upstream = await fetchWithTimeout(decoded.u, { headers, signal: ctrl.signal, timeoutMs: 30000 });
   } catch (err) {
+    finSuivi?.();
     if (!res.headersSent) res.writeHead(502).end('Flux injoignable');
     log.warn('Relais : flux injoignable', decoded.u, String(err));
     return;
@@ -172,6 +192,7 @@ export async function handleRemux(req: IncomingMessage, res: ServerResponse, tok
     ctrl.abort();
     ff.kill('SIGKILL');
   };
+  couperFf = stop;
   req.on('close', stop);
   ff.on('error', (err) => { log.warn('ffmpeg indisponible', String(err)); if (!res.headersSent) res.writeHead(500).end('Conversion impossible'); stop(); });
   ff.stderr.on('data', (d) => log.warn('ffmpeg :', String(d).trim().slice(0, 300)));

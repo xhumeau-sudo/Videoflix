@@ -97,15 +97,21 @@ function stepHref(kind, key, value, choices) {
   if (choices.sort) q.set('sort', choices.sort);
   return `#/${KIND_TAB[kind]}?${q}`;
 }
-function stepRow(kind, key, options, choices) {
+// Listes déroulantes sur une ligne (les pastilles prenaient trop de place, demande de Xavier du 16/12).
+function stepSelect(kind, key, options, choices) {
   const label = key === 'category' && kind !== 'live' ? 'Catégorie' : STEP_LABELS[key];
-  return `<div class="geo-label">${label}</div><div class="geo">${options.map((o) =>
-    `<a class="chip ${choices[key] === o.name ? 'active' : ''}" href="${stepHref(kind, key, o.name, choices)}">${esc(o.name)}<span class="n">${o.count}</span></a>`).join('')}</div>`;
+  const cur = choices[key];
+  return `<label class="step"><span class="geo-label">${label}</span><select data-step="${key}" aria-label="${label}">
+    ${cur ? '' : `<option value="" selected disabled>Choisir…</option>`}
+    ${options.map((o) => `<option value="${esc(o.name)}" ${cur === o.name ? 'selected' : ''}>${esc(o.name)} (${o.count})</option>`).join('')}
+  </select></label>`;
 }
 
 async function renderSteps(kind, query) {
   restoreChoices(kind, query);
   const steps = STEPS[kind];
+  // Qualité : « Toutes » choisie d'office dès que les choix précédents sont faits (demande de Xavier, 16/12).
+  if (!query.get('quality') && steps.slice(0, -1).every((k) => query.get(k))) query.set('quality', 'Toutes');
   const limit = Number(query.get('limit')) || PAGE;
   const qs = new URLSearchParams();
   for (const k of [...steps, 'sort']) if (query.get(k)) qs.set(k, query.get(k));
@@ -123,7 +129,7 @@ async function renderSteps(kind, query) {
     }
     if (kind !== 'live' && query.get('sort')) choices.sort = query.get('sort');
     try { localStorage.setItem(`vfx:choix:${kind}`, JSON.stringify(choices)); } catch {}
-    const bars = steps.filter((k, i) => i === 0 || choices[steps[i - 1]]).map((k) => stepRow(kind, k, options[k], choices)).join('');
+    const bars = `<div class="steps">${steps.filter((k, i) => i === 0 || choices[steps[i - 1]]).map((k) => stepSelect(kind, k, options[k], choices)).join('')}</div>`;
     const row = !missing ? data.rows[0] : null;
     const items = row?.items ?? [];
     const total = row?.total ?? 0;
@@ -139,6 +145,9 @@ async function renderSteps(kind, query) {
         : `<div class="row-head"><h2>${total} ${total > 1 ? noun[1] : noun[0]}</h2>${sortSel}</div>
            <div class="grid ${kind === 'live' ? 'live' : ''}">${items.map(card).join('') || `<p class="empty">Aucun ${noun[0]}.</p>`}</div>${more}`}`;
     view.dataset.tab = KIND_TAB[kind];
+    view.querySelectorAll('select[data-step]').forEach((el) => el.addEventListener('change', () => {
+      location.hash = stepHref(kind, el.dataset.step, el.value, choices);
+    }));
     const sel = document.getElementById('sort-select');
     if (sel) sel.addEventListener('change', () => { location.hash = stepHref(kind, steps[steps.length - 1], choices[steps[steps.length - 1]], { ...choices, sort: sel.value }); });
   };
@@ -467,6 +476,7 @@ async function suggestedDialog() {
 async function renderSettings() {
   const s = await api('/api/settings');
   view.innerHTML = `<div class="page-head"><h1>Paramètres</h1></div>
+    <section class="panel" id="mag-panel"></section>
     <form id="f" class="panel">
       <h2>Fiches TMDB</h2>
       <div class="field"><label for="tmdb">Clé API TMDB (gratuite, sur themoviedb.org → Paramètres → API)</label>
@@ -481,6 +491,7 @@ async function renderSettings() {
     </form>
     <p class="muted small">Vidéoflix version ${esc(s.version)}. Fiches des films et séries : TMDB (This product uses the TMDB API but is not endorsed or certified by TMDB).</p>`;
   const $ = (id) => view.querySelector(`#${id}`);
+  renderMagPanel($('mag-panel'));
   $('f').onsubmit = async (e) => {
     e.preventDefault();
     try {
@@ -489,6 +500,60 @@ async function renderSettings() {
       render();
     } catch (err) { toast(err.message, true); }
   };
+}
+
+// ---------------------------------------------------------------------------
+// Émulateur MAG : interrupteur, état des connexions, prise Box Maroc
+// ---------------------------------------------------------------------------
+const heure = (iso) => (iso ? new Date(iso).toLocaleTimeString('fr-FR') : '');
+let magTimer = null;
+
+function magStatus(e) {
+  if (e.actif) {
+    const p = e.prise;
+    const prise = !p.configuree ? '<span class="bad">Prise Box Maroc : clé de Maison Plaisir non renseignée, aucun ordre d\'arrêt envoyé.</span>'
+      : p.derniereErreur ? `<span class="bad">Prise Box Maroc : ordre d'arrêt NON accepté (${esc(p.derniereErreur)}) — ${p.echecsDeSuite} échec(s) de suite, dernier essai à ${heure(p.dernierEnvoi)}.</span>`
+      : `<span class="ok">Prise Box Maroc : ordre d'arrêt accepté à ${heure(p.dernierSucces)}, renvoyé toutes les 30 s.</span>`;
+    return `<p><strong class="ok">● Émulateur actif</strong> — ${e.lecturesEnCours} lecture(s) en cours.</p><p>${prise}</p>`;
+  }
+  const coupe = e.coupe
+    ? `<strong class="ok">● Émulateur arrêté — coupure vérifiée : 0 connexion au portail, 0 lecture.</strong>`
+    : `<strong class="bad">● Arrêt en cours : ${e.connexions} connexion(s) encore ouverte(s)…</strong>`;
+  const refus = e.refuseesDepuisArret ? ` ${e.refuseesDepuisArret} demande(s) bloquée(s) depuis l'arrêt.` : '';
+  return `<p>${coupe}</p><p class="muted small">Aucune requête ne part vers le portail.${refus}${e.arreteA ? ` Arrêté à ${heure(e.arreteA)}.` : ''}</p>`;
+}
+
+async function renderMagPanel(el) {
+  const draw = (e) => {
+    el.innerHTML = `<h2>Émulateur MAG (abonnement Box Maroc)</h2>
+      <p class="muted small">Le vrai boîtier et Vidéoflix ne doivent jamais utiliser l'abonnement en même temps. Actif : Vidéoflix envoie un ordre d'arrêt à la prise Box Maroc toutes les 30 s. Arrêté : plus aucune requête vers le portail, lectures en cours coupées.</p>
+      <div id="mag-state">${magStatus(e)}</div>
+      <div class="actions">${e.actif
+        ? '<button class="btn danger" id="mag-off">Arrêter l\'émulateur MAG</button>'
+        : '<button class="btn primary" id="mag-on">Activer l\'émulateur MAG</button>'}</div>
+      <details><summary class="small">Prise Box Maroc (Maison Plaisir)</summary>
+        <div class="field"><label for="p-url">Adresse de Maison Plaisir</label><input id="p-url" value="${esc(e.priseUrl)}"></div>
+        <div class="field"><label for="p-id">Identifiant de la prise</label><input id="p-id" value="${esc(e.priseId)}"></div>
+        <div class="field"><label for="p-cle">Clé de service</label><input id="p-cle" value="${esc(e.priseCleHint)}" placeholder="Clé Vidéoflix de Maison Plaisir" autocomplete="off"></div>
+        <div class="actions"><button class="btn" id="p-save">Enregistrer la prise</button></div>
+      </details>`;
+    const q = (id) => el.querySelector(`#${id}`);
+    const send = async (body, msg) => {
+      el.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+      try { const r = await api('/api/mag/emulateur', { method: 'POST', body }); draw(r); if (msg) toast(msg(r)); }
+      catch (err) { toast(err.message, true); draw(await api('/api/mag/emulateur')); }
+    };
+    q('mag-on')?.addEventListener('click', () => send({ actif: true }, () => 'Émulateur MAG activé'));
+    q('mag-off')?.addEventListener('click', () => send({ actif: false }, (r) => (r.coupe ? 'Émulateur MAG arrêté : 0 connexion restante' : `Attention : ${r.connexions} connexion(s) encore ouverte(s)`)));
+    q('p-save').addEventListener('click', () => send({ prise: { url: q('p-url').value, id: q('p-id').value, cle: q('p-cle').value } }, () => 'Prise enregistrée'));
+  };
+  draw(await api('/api/mag/emulateur'));
+  // État tenu à jour tant que la page est ouverte (ordre d'arrêt toutes les 30 s, connexions).
+  clearInterval(magTimer);
+  magTimer = setInterval(async () => {
+    if (!document.body.contains(el)) { clearInterval(magTimer); return; }
+    try { const e = await api('/api/mag/emulateur'); const st = el.querySelector('#mag-state'); if (st) st.innerHTML = magStatus(e); } catch { /* serveur occupé */ }
+  }, 5000);
 }
 
 initPlayer();
