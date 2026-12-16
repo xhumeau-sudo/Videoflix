@@ -45,7 +45,8 @@ window.addEventListener('hashchange', async () => {
   keepScroll = null;
   if (y == null) window.scrollTo(0, 0);
   const done = render();
-  view.focus({ preventScroll: true });
+  // Pendant la frappe dans la recherche, le focus reste au champ (sinon le clavier du téléphone se ferme à chaque lettre).
+  if (document.activeElement !== searchInput) view.focus({ preventScroll: true });
   if (y != null) { await done; window.scrollTo(0, y); }
 });
 
@@ -215,7 +216,7 @@ searchInput.addEventListener('input', () => {
     if (q) location.hash = `#/search?q=${encodeURIComponent(q)}`;
   }, 300);
 });
-document.getElementById('search-form').addEventListener('submit', (e) => { e.preventDefault(); searchInput.dispatchEvent(new Event('input')); });
+document.getElementById('search-form').addEventListener('submit', (e) => { e.preventDefault(); searchInput.dispatchEvent(new Event('input')); searchInput.blur(); });
 
 async function renderSearch(q) {
   if (searchInput.value.trim() !== q) searchInput.value = q;

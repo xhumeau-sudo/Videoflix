@@ -418,6 +418,12 @@ public class MainActivity extends Activity {
     private static final String INJECTION = "(function(){"
             + "if(window.__vfxAndroid)return;window.__vfxAndroid=1;"
             + "var de=document.documentElement;de.classList.add('vfx-android');"
+            // Le clavier reste ouvert pendant la frappe : la page ne reprend pas le focus (anciennes versions du NAS),
+            // il se ferme sur « Entrée » ou quand on touche / fait défiler les résultats.
+            + "var foc=HTMLElement.prototype.focus;HTMLElement.prototype.focus=function(o){"
+            + "var a=document.activeElement;if(this.id==='view'&&a&&a.id==='search-input')return;return foc.call(this,o);};"
+            + "document.addEventListener('submit',function(e){if(e.target&&e.target.id==='search-form'){"
+            + "var i=document.getElementById('search-input');if(i)setTimeout(function(){i.blur();},0);}},true);"
             + "var st=document.createElement('style');"
             + "st.textContent='.vfx-pip .player-bar,.vfx-pip #player-seek{display:none!important}"
             + ".vfx-pip #player video{object-fit:contain}';document.head.appendChild(st);"
