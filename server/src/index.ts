@@ -10,7 +10,7 @@ import { proposeMac, isValidMac, MAG_MODELS, MacRefusedError, MAC_REFUSED, lastL
 import { scanLibrary, needsTranscode, getUserData, streamPath, savePosition, setPlayed, jfFetch, resolveUserId, type JellyfinConfig } from './sources/jellyfin.ts';
 import { handleProxy, handleRemux, hasFfmpeg, proxyUrl, remuxUrl } from './proxy.ts';
 import * as svc from './services.ts';
-import { tabView, categoryView, searchView, invalidateCards, type SortKey } from './views.ts';
+import { tabView, categoryView, searchView, invalidateCards, refreshFicheCards, warmCards, type SortKey } from './views.ts';
 import { itemDetail } from './detail.ts';
 import { search as tmdbSearch, setEnrichmentListener, enrichmentPending, tmdbEnabled } from './tmdb.ts';
 
@@ -22,7 +22,8 @@ const PORT = Number(process.env.PORT ?? 8100); // Jellyfin utilise 8096
 db.openDb(join(DATA, 'videoflix.db'));
 mkdirSync(join(DATA, 'uploads'), { recursive: true });
 svc.registerSourceSecrets();
-setEnrichmentListener(() => invalidateCards());
+setEnrichmentListener(() => refreshFicheCards());
+svc.setOnCatalogRebuilt(() => warmCards());
 
 // ---------------------------------------------------------------------------
 // Petit routeur
@@ -502,6 +503,8 @@ async function scheduler(): Promise<void> {
 
 if (process.env.VIDEOFLIX_NO_LISTEN !== '1') {
   server.listen(PORT, () => log.info(`Vidéoflix ${VERSION} prêt sur http://localhost:${PORT}`));
+  // Catalogue et cartes préparés dès le démarrage : le premier onglet s'ouvre sans attendre.
+  setTimeout(() => { try { svc.getCatalog(); warmCards(); } catch (err) { log.warn('Préparation du catalogue :', String(err)); } }, 200);
   setTimeout(() => void scheduler().catch((e) => log.warn('Tâches automatiques :', String(e))), 5000);
   setInterval(() => void scheduler().catch((e) => log.warn('Tâches automatiques :', String(e))), 15 * 60 * 1000);
 }

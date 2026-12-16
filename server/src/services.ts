@@ -107,7 +107,7 @@ async function doRefresh(id: number): Promise<Source> {
           if (Date.now() - last < 20000) return;
           last = Date.now();
           db.replaceEntries(id, finalize(partial, {}), { partial: true });
-          invalidateCatalog();
+          invalidateCatalog({ background: true });
         };
         raw = await magClient(src).fetchCatalog({ vod: c.vod !== false, series: c.series !== false, onProgress });
         break;
@@ -185,7 +185,27 @@ export function setOnUpdated(fn: () => void): void { onUpdated = fn; }
 let catalog: { items: Item[]; byKey: Map<string, Item> } | null = null;
 let entriesById = new Map<number, Entry>();
 
-export function invalidateCatalog(): void { catalog = null; }
+let rebuildTimer: ReturnType<typeof setTimeout> | null = null;
+let onRebuilt: (() => void) | null = null;
+/** Appelé après chaque reconstruction en tâche de fond (pour préparer les cartes). */
+export function setOnCatalogRebuilt(fn: () => void): void { onRebuilt = fn; }
+
+/**
+ * Catalogue à refaire. Par défaut tout de suite (action de l'utilisateur) ; en tâche de fond
+ * (rechargement d'une source en cours), l'ancien reste servi le temps de préparer le nouveau.
+ */
+export function invalidateCatalog(opts: { background?: boolean } = {}): void {
+  if (!opts.background) catalog = null;
+  if (rebuildTimer) return;
+  rebuildTimer = setTimeout(() => {
+    rebuildTimer = null;
+    try {
+      if (opts.background) catalog = null;
+      getCatalog();
+      onRebuilt?.();
+    } catch (err) { log.warn('Catalogue :', String(err)); }
+  }, opts.background ? 1000 : 300);
+}
 
 export function getCatalog(): { items: Item[]; byKey: Map<string, Item> } {
   if (!catalog) {

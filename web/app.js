@@ -136,6 +136,7 @@ async function renderTab(kind, query) {
   };
   const cached = tabCache(url);
   if (cached) draw(cached);
+  else view.innerHTML = `<div class="page-head"><h1>${KIND_LABEL[kind]}</h1><span class="muted">Chargement…</span></div>`;
   const data = await api(url);
   if (location.hash.replace(/^#\/?/, '').split('?')[0] !== KIND_TAB[kind]) return; // écran changé entre-temps
   saveTabCache(url, data);

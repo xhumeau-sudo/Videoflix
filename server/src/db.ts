@@ -8,6 +8,7 @@ let db: DatabaseSync;
 export function openDb(file: string): DatabaseSync {
   if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
   db = new DatabaseSync(file);
+  stmts.clear();
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
@@ -42,21 +43,29 @@ export function openDb(file: string): DatabaseSync {
     CREATE TABLE IF NOT EXISTS stream_choice (item_key TEXT PRIMARY KEY, source_id INTEGER NOT NULL, url TEXT NOT NULL);
   `);
   // Migration : date d'arrivée d'un flux (rangée « Nouveautés »). NULL = chargé avec la source.
-  const cols = (db.prepare('PRAGMA table_info(entries)').all() as any[]).map((c) => c.name);
+  const cols = (prep('PRAGMA table_info(entries)').all() as any[]).map((c) => c.name);
   if (!cols.includes('added_at')) db.exec('ALTER TABLE entries ADD COLUMN added_at TEXT');
   return db;
 }
 
 export function getDb(): DatabaseSync { return db; }
 
+// Requêtes préparées une seule fois (des dizaines de milliers d'appels par construction du catalogue).
+const stmts = new Map<string, ReturnType<DatabaseSync['prepare']>>();
+function prep(sql: string) {
+  let st = stmts.get(sql);
+  if (!st) { st = db.prepare(sql); stmts.set(sql, st); }
+  return st;
+}
+
 // ---------- Paramètres ----------
 export function getSetting<T = string>(key: string, fallback: T): T {
-  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
+  const row = prep('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
   if (!row) return fallback;
   try { return JSON.parse(row.value) as T; } catch { return fallback; }
 }
 export function setSetting(key: string, value: unknown): void {
-  db.prepare('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
+  prep('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
 }
 
 // ---------- Sources ----------
@@ -67,27 +76,27 @@ function rowToSource(r: any): Source {
   };
 }
 export function listSources(): Source[] {
-  return (db.prepare(`SELECT s.*, (SELECT COUNT(*) FROM entries e WHERE e.source_id = s.id) AS cnt FROM sources s ORDER BY s.id`).all()).map(rowToSource);
+  return (prep(`SELECT s.*, (SELECT COUNT(*) FROM entries e WHERE e.source_id = s.id) AS cnt FROM sources s ORDER BY s.id`).all()).map(rowToSource);
 }
 export function getSource(id: number): Source | undefined {
-  const r = db.prepare(`SELECT s.*, (SELECT COUNT(*) FROM entries e WHERE e.source_id = s.id) AS cnt FROM sources s WHERE s.id = ?`).get(id);
+  const r = prep(`SELECT s.*, (SELECT COUNT(*) FROM entries e WHERE e.source_id = s.id) AS cnt FROM sources s WHERE s.id = ?`).get(id);
   return r ? rowToSource(r) : undefined;
 }
 export function createSource(name: string, type: SourceType, config: Record<string, any>): Source {
-  const r = db.prepare('INSERT INTO sources(name, type, config) VALUES (?, ?, ?)').run(name, type, JSON.stringify(config));
+  const r = prep('INSERT INTO sources(name, type, config) VALUES (?, ?, ?)').run(name, type, JSON.stringify(config));
   return getSource(Number(r.lastInsertRowid))!;
 }
 export function updateSource(id: number, patch: { name?: string; enabled?: boolean; config?: Record<string, any> }): void {
-  if (patch.name !== undefined) db.prepare('UPDATE sources SET name = ? WHERE id = ?').run(patch.name, id);
-  if (patch.enabled !== undefined) db.prepare('UPDATE sources SET enabled = ? WHERE id = ?').run(patch.enabled ? 1 : 0, id);
-  if (patch.config !== undefined) db.prepare('UPDATE sources SET config = ? WHERE id = ?').run(JSON.stringify(patch.config), id);
+  if (patch.name !== undefined) prep('UPDATE sources SET name = ? WHERE id = ?').run(patch.name, id);
+  if (patch.enabled !== undefined) prep('UPDATE sources SET enabled = ? WHERE id = ?').run(patch.enabled ? 1 : 0, id);
+  if (patch.config !== undefined) prep('UPDATE sources SET config = ? WHERE id = ?').run(JSON.stringify(patch.config), id);
 }
 export function deleteSource(id: number): void {
-  db.prepare('DELETE FROM sources WHERE id = ?').run(id);
+  prep('DELETE FROM sources WHERE id = ?').run(id);
 }
 export function markRefreshed(id: number, error: string | null): void {
-  if (error) db.prepare('UPDATE sources SET last_error = ? WHERE id = ?').run(error, id);
-  else db.prepare(`UPDATE sources SET last_refresh = strftime('%Y-%m-%dT%H:%M:%SZ','now'), last_error = NULL WHERE id = ?`).run(id);
+  if (error) prep('UPDATE sources SET last_error = ? WHERE id = ?').run(error, id);
+  else prep(`UPDATE sources SET last_refresh = strftime('%Y-%m-%dT%H:%M:%SZ','now'), last_error = NULL WHERE id = ?`).run(id);
 }
 
 // ---------- Entrées ----------
@@ -99,19 +108,19 @@ export interface EntryDiff { added: number; removed: number; addedByKind: Record
 export function replaceEntries(sourceId: number, entries: (RawEntry & { kind: Kind; quality: Quality })[], opts: { partial?: boolean } = {}): EntryDiff {
   const previous = new Map<string, { id: number; quality: string }>();
   const stale: number[] = [];
-  for (const r of db.prepare('SELECT id, url, quality FROM entries WHERE source_id = ?').all(sourceId) as any[]) {
+  for (const r of prep('SELECT id, url, quality FROM entries WHERE source_id = ?').all(sourceId) as any[]) {
     if (previous.has(r.url)) stale.push(r.id);
     else previous.set(r.url, { id: r.id, quality: r.quality });
   }
-  const upd = db.prepare(`UPDATE entries SET kind = ?, name = ?, tvg_id = ?, grp = ?, logo = ?, quality = ?, year = ?, series_name = ?,
+  const upd = prep(`UPDATE entries SET kind = ?, name = ?, tvg_id = ?, grp = ?, logo = ?, quality = ?, year = ?, series_name = ?,
     season = ?, episode = ?, episode_title = ?, extra = ? WHERE id = ?`);
-  const ins = db.prepare(`INSERT INTO entries(source_id, kind, name, url, tvg_id, grp, logo, quality, year, series_name, season, episode, episode_title, extra, added_at)
+  const ins = prep(`INSERT INTO entries(source_id, kind, name, url, tvg_id, grp, logo, quality, year, series_name, season, episode, episode_title, extra, added_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   // Premier chargement d'une source : rien n'est une « nouveauté ».
   const initial = previous.size === 0 && !getSetting<boolean>(`loaded:${sourceId}`, false);
   const now = new Date().toISOString();
   const diff: EntryDiff = { added: 0, removed: 0, addedByKind: { live: 0, movie: 0, series: 0 } };
-  const del = db.prepare('DELETE FROM entries WHERE id = ?');
+  const del = prep('DELETE FROM entries WHERE id = ?');
   const seen = new Set<string>();
   db.exec('BEGIN');
   try {
@@ -151,54 +160,54 @@ function rowToEntry(r: any): Entry {
   };
 }
 export function listEnabledEntries(): Entry[] {
-  return (db.prepare('SELECT e.* FROM entries e JOIN sources s ON s.id = e.source_id WHERE s.enabled = 1').all()).map(rowToEntry);
+  return (prep('SELECT e.* FROM entries e JOIN sources s ON s.id = e.source_id WHERE s.enabled = 1').all()).map(rowToEntry);
 }
 export function listEntriesOfSource(sourceId: number): Entry[] {
-  return (db.prepare('SELECT * FROM entries WHERE source_id = ?').all(sourceId)).map(rowToEntry);
+  return (prep('SELECT * FROM entries WHERE source_id = ?').all(sourceId)).map(rowToEntry);
 }
 export function getEntry(id: number): Entry | undefined {
-  const r = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
+  const r = prep('SELECT * FROM entries WHERE id = ?').get(id);
   return r ? rowToEntry(r) : undefined;
 }
 export function setEntryStatus(id: number, status: StreamStatus, quality?: Quality): void {
-  if (quality) db.prepare(`UPDATE entries SET status = ?, quality = ?, checked_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?`).run(status, quality, id);
-  else db.prepare(`UPDATE entries SET status = ?, checked_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?`).run(status, id);
+  if (quality) prep(`UPDATE entries SET status = ?, quality = ?, checked_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?`).run(status, quality, id);
+  else prep(`UPDATE entries SET status = ?, checked_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?`).run(status, id);
 }
 
 // ---------- Choix manuel du flux ----------
 export function getStreamChoice(itemKey: string): { sourceId: number; url: string } | undefined {
-  const r = db.prepare('SELECT source_id, url FROM stream_choice WHERE item_key = ?').get(itemKey) as any;
+  const r = prep('SELECT source_id, url FROM stream_choice WHERE item_key = ?').get(itemKey) as any;
   return r ? { sourceId: r.source_id, url: r.url } : undefined;
 }
 export function setStreamChoice(itemKey: string, choice: { sourceId: number; url: string } | null): void {
-  if (!choice) db.prepare('DELETE FROM stream_choice WHERE item_key = ?').run(itemKey);
-  else db.prepare('INSERT INTO stream_choice(item_key, source_id, url) VALUES (?, ?, ?) ON CONFLICT(item_key) DO UPDATE SET source_id = excluded.source_id, url = excluded.url').run(itemKey, choice.sourceId, choice.url);
+  if (!choice) prep('DELETE FROM stream_choice WHERE item_key = ?').run(itemKey);
+  else prep('INSERT INTO stream_choice(item_key, source_id, url) VALUES (?, ?, ?) ON CONFLICT(item_key) DO UPDATE SET source_id = excluded.source_id, url = excluded.url').run(itemKey, choice.sourceId, choice.url);
 }
 export function allStreamChoices(): Map<string, { sourceId: number; url: string }> {
   const m = new Map();
-  for (const r of db.prepare('SELECT * FROM stream_choice').all() as any[]) m.set(r.item_key, { sourceId: r.source_id, url: r.url });
+  for (const r of prep('SELECT * FROM stream_choice').all() as any[]) m.set(r.item_key, { sourceId: r.source_id, url: r.url });
   return m;
 }
 
 // ---------- Cache TMDB ----------
 export function tmdbCacheGet(key: string, maxAgeDays = 30): any | undefined {
-  const r = db.prepare(`SELECT data FROM tmdb_cache WHERE key = ? AND fetched_at > datetime('now', ?)`).get(key, `-${maxAgeDays} days`) as any;
+  const r = prep(`SELECT data FROM tmdb_cache WHERE key = ? AND fetched_at > datetime('now', ?)`).get(key, `-${maxAgeDays} days`) as any;
   return r ? JSON.parse(r.data) : undefined;
 }
 export function tmdbCacheSet(key: string, data: unknown): void {
-  db.prepare(`INSERT INTO tmdb_cache(key, data) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET data = excluded.data, fetched_at = datetime('now')`).run(key, JSON.stringify(data));
+  prep(`INSERT INTO tmdb_cache(key, data) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET data = excluded.data, fetched_at = datetime('now')`).run(key, JSON.stringify(data));
 }
 export function tmdbOverrideGet(itemKey: string): { tmdbId: number; mediaType: string } | undefined {
-  const r = db.prepare('SELECT tmdb_id, media_type FROM tmdb_override WHERE item_key = ?').get(itemKey) as any;
+  const r = prep('SELECT tmdb_id, media_type FROM tmdb_override WHERE item_key = ?').get(itemKey) as any;
   return r ? { tmdbId: r.tmdb_id, mediaType: r.media_type } : undefined;
 }
 export function tmdbOverrideSet(itemKey: string, tmdbId: number | null, mediaType: string): void {
-  if (tmdbId === null) db.prepare('DELETE FROM tmdb_override WHERE item_key = ?').run(itemKey);
-  else db.prepare('INSERT INTO tmdb_override(item_key, tmdb_id, media_type) VALUES (?, ?, ?) ON CONFLICT(item_key) DO UPDATE SET tmdb_id = excluded.tmdb_id, media_type = excluded.media_type').run(itemKey, tmdbId, mediaType);
+  if (tmdbId === null) prep('DELETE FROM tmdb_override WHERE item_key = ?').run(itemKey);
+  else prep('INSERT INTO tmdb_override(item_key, tmdb_id, media_type) VALUES (?, ?, ?) ON CONFLICT(item_key) DO UPDATE SET tmdb_id = excluded.tmdb_id, media_type = excluded.media_type').run(itemKey, tmdbId, mediaType);
 }
 
 export function updateEntryExtra(id: number, patch: Record<string, any>): void {
   const e = getEntry(id);
   if (!e) return;
-  db.prepare('UPDATE entries SET extra = ? WHERE id = ?').run(JSON.stringify({ ...(e.extra ?? {}), ...patch }), id);
+  prep('UPDATE entries SET extra = ? WHERE id = ?').run(JSON.stringify({ ...(e.extra ?? {}), ...patch }), id);
 }

@@ -89,6 +89,29 @@ function matches(card: Card, f: Filters): boolean {
 let cardCache: { catalog: object; cards: Map<Kind, Card[]> } | null = null;
 export function invalidateCards(): void { cardCache = null; }
 
+/**
+ * Fiches arrivées en tâche de fond : les cartes films/séries sont refaites au plus une fois par
+ * minute, et l'ancienne version reste servie pendant ce temps (les chaînes ne sont pas touchées).
+ */
+let fichesTimer: ReturnType<typeof setTimeout> | null = null;
+export function refreshFicheCards(): void {
+  if (fichesTimer) return;
+  fichesTimer = setTimeout(() => {
+    fichesTimer = null;
+    if (!cardCache) return;
+    const cat = getCatalog();
+    if (cardCache.catalog !== cat) return;
+    for (const kind of ['movie', 'series'] as Kind[]) {
+      if (cardCache.cards.has(kind)) cardCache.cards.set(kind, cat.items.filter((i) => i.kind === kind).map(toCard));
+    }
+  }, 60000);
+}
+
+/** Prépare les cartes des trois onglets (après une reconstruction du catalogue). */
+export function warmCards(): void {
+  for (const kind of ['live', 'movie', 'series'] as Kind[]) cardsOf(kind);
+}
+
 export function cardsOf(kind: Kind): Card[] {
   const cat = getCatalog();
   if (!cardCache || cardCache.catalog !== cat) cardCache = { catalog: cat, cards: new Map() };
