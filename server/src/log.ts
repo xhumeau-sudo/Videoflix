@@ -1,3 +1,4 @@
+import { appendFileSync, existsSync, renameSync, statSync } from 'node:fs';
 // Journal de Vidéoflix : tout passe par mask() pour que la MAC et l'adresse
 // du portail MAG n'apparaissent jamais en clair.
 
@@ -36,8 +37,19 @@ function line(level: string, args: unknown[]): string {
   return `${new Date().toISOString()} ${level} ${args.map(mask).join(' ')}`;
 }
 
+// Copie du journal dans un fichier lisible depuis le partage du NAS (VIDEOFLIX_LOGFILE), 2 Mo au plus.
+const LOGFILE = process.env.VIDEOFLIX_LOGFILE;
+function toFile(text: string): void {
+  if (!LOGFILE) return;
+  try {
+    if (existsSync(LOGFILE) && statSync(LOGFILE).size > 2_000_000) renameSync(LOGFILE, LOGFILE + '.1');
+    appendFileSync(LOGFILE, text + '\n');
+  } catch { /* dossier non accessible : tant pis */ }
+}
+const out = (level: string, args: unknown[], fn: (s: string) => void) => { const l = line(level, args); fn(l); toFile(l); };
+
 export const log = {
-  info: (...args: unknown[]) => console.log(line('INFO ', args)),
-  warn: (...args: unknown[]) => console.warn(line('WARN ', args)),
-  error: (...args: unknown[]) => console.error(line('ERROR', args)),
+  info: (...args: unknown[]) => out('INFO ', args, console.log),
+  warn: (...args: unknown[]) => out('WARN ', args, console.warn),
+  error: (...args: unknown[]) => out('ERROR', args, console.error),
 };

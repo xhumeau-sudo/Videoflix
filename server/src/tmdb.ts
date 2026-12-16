@@ -125,7 +125,7 @@ export async function season(tvId: number, n: number): Promise<SeasonMeta> {
 const queue: { itemKey: string; mediaType: 'movie' | 'tv'; title: string; year?: number }[] = [];
 const queued = new Set<string>();
 let workers = 0;
-const WORKERS = 3;
+const WORKERS = 2;
 let done = 0;
 let onDone: (() => void) | null = null;
 

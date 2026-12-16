@@ -503,8 +503,19 @@ async function scheduler(): Promise<void> {
 
 if (process.env.VIDEOFLIX_NO_LISTEN !== '1') {
   server.listen(PORT, () => log.info(`Vidéoflix ${VERSION} prêt sur http://localhost:${PORT}`));
-  // Catalogue et cartes préparés dès le démarrage : le premier onglet s'ouvre sans attendre.
-  setTimeout(() => { try { svc.getCatalog(); warmCards(); } catch (err) { log.warn('Préparation du catalogue :', String(err)); } }, 200);
+  // Catalogue et cartes préparés peu après le démarrage : le premier onglet s'ouvre sans attendre.
+  setTimeout(() => { try { svc.getCatalog(); warmCards(); } catch (err) { log.warn('Préparation du catalogue :', String(err)); } }, 3000);
+  // Surveillance : blocages du serveur et mémoire, dans le journal.
+  let tick = Date.now();
+  setInterval(() => {
+    const lag = Date.now() - tick - 1000;
+    tick = Date.now();
+    if (lag > 1500) log.warn(`Serveur occupé pendant ${Math.round(lag / 1000)} s`);
+  }, 1000).unref();
+  setInterval(() => {
+    const m = process.memoryUsage();
+    log.info(`Mémoire : ${Math.round(m.rss / 1e6)} Mo (tas ${Math.round(m.heapUsed / 1e6)} Mo), fiches TMDB en attente : ${enrichmentPending()}`);
+  }, 60000).unref();
   setTimeout(() => void scheduler().catch((e) => log.warn('Tâches automatiques :', String(e))), 5000);
   setInterval(() => void scheduler().catch((e) => log.warn('Tâches automatiques :', String(e))), 15 * 60 * 1000);
 }

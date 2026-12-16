@@ -8,8 +8,11 @@ services:
     volumes:
       # Volume nommé : il hérite des droits de /data dans l'image (utilisateur node).
       - videoflix-data:/data
+      # Journal lisible depuis le partage du NAS (docker\videoflix\logs).
+      - ./logs:/logs
     environment:
       - TZ=Europe/Paris
+      - VIDEOFLIX_LOGFILE=/logs/videoflix.log
 
 volumes:
   videoflix-data:

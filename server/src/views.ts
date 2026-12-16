@@ -6,6 +6,7 @@ import { normalizeName, QUALITY_RANK } from './catalog/normalize.ts';
 import { enqueue, lookupCached, type Meta } from './tmdb.ts';
 import { tmdbOverrideGet } from './db.ts';
 import { getCatalog } from './services.ts';
+import { log } from './log.ts';
 
 export interface Card {
   key: string;
@@ -117,8 +118,10 @@ export function cardsOf(kind: Kind): Card[] {
   if (!cardCache || cardCache.catalog !== cat) cardCache = { catalog: cat, cards: new Map() };
   let cards = cardCache.cards.get(kind);
   if (!cards) {
+    const t0 = Date.now();
     cards = cat.items.filter((i) => i.kind === kind).map(toCard);
     cardCache.cards.set(kind, cards);
+    log.info(`Cartes ${kind} : ${cards.length} en ${Date.now() - t0} ms`);
   }
   return cards;
 }

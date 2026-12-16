@@ -116,7 +116,9 @@ async function doRefresh(id: number): Promise<Source> {
         break;
       }
     }
+    const tw = Date.now();
     const diff = db.replaceEntries(id, finalize(raw, { liveOnly: !!c.liveOnly, frenchOnly: !!c.frenchOnly }));
+    log.info(`Source « ${src.name} » : écriture en base ${Date.now() - tw} ms`);
     db.markRefreshed(id, null);
     lastDiffs.set(id, diff);
     log.info(`Source « ${src.name} » rafraîchie : ${raw.length} entrées (+${diff.added} / -${diff.removed})`);
@@ -198,25 +200,29 @@ export function setOnCatalogRebuilt(fn: () => void): void { onRebuilt = fn; }
  * (rechargement d'une source en cours), l'ancien reste servi le temps de préparer le nouveau.
  */
 export function invalidateCatalog(opts: { background?: boolean } = {}): void {
-  if (!opts.background) catalog = null;
+  if (!opts.background) { catalog = null; return; }
+  // Tâche de fond : au plus une reconstruction toutes les 2 minutes, l'ancien catalogue reste servi.
   if (rebuildTimer) return;
   rebuildTimer = setTimeout(() => {
     rebuildTimer = null;
     try {
-      if (opts.background) catalog = null;
+      catalog = null;
       getCatalog();
       onRebuilt?.();
     } catch (err) { log.warn('Catalogue :', String(err)); }
-  }, opts.background ? 1000 : 300);
+  }, 120000);
 }
 
 export function getCatalog(): { items: Item[]; byKey: Map<string, Item> } {
   if (!catalog) {
+    const t0 = Date.now();
     const entries = db.listEnabledEntries();
+    const t1 = Date.now();
     entriesById = new Map(entries.map((e) => [e.id, e]));
     const sources = db.listSources().filter((s) => s.enabled).map((s) => ({ id: s.id, name: s.name, type: s.type }));
     const items = buildCatalog(entries, sources, db.allStreamChoices());
     catalog = { items, byKey: new Map(items.map((i) => [i.key, i])) };
+    log.info(`Catalogue : ${entries.length} entrées lues en ${t1 - t0} ms, ${items.length} titres en ${Date.now() - t1} ms`);
   }
   return catalog;
 }
