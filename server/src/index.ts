@@ -4,9 +4,9 @@ import { extname, join, normalize, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as db from './db.ts';
 import type { Kind, SourceType } from './types.ts';
-import { log } from './log.ts';
+import { log, mask } from './log.ts';
 import { suggestions } from './sources/suggested.ts';
-import { proposeMac, isValidMac, MAG_MODELS, MacRefusedError, MAC_REFUSED } from './sources/mag.ts';
+import { proposeMac, isValidMac, MAG_MODELS, MacRefusedError, MAC_REFUSED, lastLinkFailure } from './sources/mag.ts';
 import { scanLibrary, needsTranscode, getUserData, streamPath, savePosition, setPlayed, jfFetch, resolveUserId, type JellyfinConfig } from './sources/jellyfin.ts';
 import { handleProxy, proxyUrl } from './proxy.ts';
 import * as svc from './services.ts';
@@ -329,6 +329,9 @@ route('POST', '/api/streams/test', async ({ body }) => {
 route('GET', '/api/streams/test', () => ({ ...svc.testStatus(), last: db.getSetting('lastStreamTest', null) }));
 
 const VERSION = (() => { try { return JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version as string; } catch { return '?'; } })();
+
+// Diagnostic du portail MAG : dernière réponse de create_link refusée (MAC, portail et liens masqués).
+route('GET', '/api/diag/mag', () => (lastLinkFailure ? JSON.parse(mask(JSON.stringify(lastLinkFailure)).replace(/https?:\/\/[^"\s]+/g, (u) => u.replace(/\/\/[^/]+/, '//[hôte]'))) : { message: 'aucun échec enregistré' }));
 
 function publicSettings() {
   const k = String(db.getSetting('tmdbKey', '') || '');

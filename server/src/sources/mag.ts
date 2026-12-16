@@ -242,20 +242,51 @@ export class MagClient {
     return entries;
   }
 
-  /** Lien de lecture éphémère (create_link) pour une entrée MAG. */
+  /**
+   * Lien de lecture éphémère (create_link) pour une entrée MAG.
+   * Les portails varient : adresse dans js.cmd, js.url ou js lui-même, avec ou sans
+   * préfixe (« ffmpeg », « ffrt »…). Si le portail refuse la commande telle quelle, on
+   * réessaie une fois avec l'autre forme ; en dernier recours, on utilise l'adresse
+   * directe contenue dans la commande de la chaîne quand il y en a une.
+   */
   async createLink(extra: { cmd: string; type: 'itv' | 'vod'; series?: number }): Promise<string> {
-    const js = await this.call({
-      type: extra.type, action: 'create_link', cmd: extra.cmd, series: extra.series ?? '', forced_storage: 'undefined',
-      disable_ad: 0, download: 0, force_ch_link_check: 0,
-    });
-    const cmd = String(js?.cmd ?? '').replace(/^\s*(ffmpeg|ffrt\d?|auto)\s+/i, '').trim();
-    if (!/^https?:\/\//i.test(cmd)) {
-      log.warn('Portail MAG : create_link sans adresse lisible', JSON.stringify(js ?? null).slice(0, 300));
-      throw new Error('lien de lecture refusé par le portail');
+    const raw = String(extra.cmd ?? '');
+    const bare = raw.replace(/^\s*(ffmpeg|ffrt\d?|auto)\s+/i, '').trim();
+    const variants = [...new Set([raw, raw === bare ? `ffmpeg ${bare}` : bare])];
+    const responses: unknown[] = [];
+    for (const cmd of variants) {
+      const js = await this.call({
+        type: extra.type, action: 'create_link', cmd, series: extra.series ?? '', forced_storage: 'undefined',
+        disable_ad: 0, download: 0, force_ch_link_check: 0,
+      }).catch((err) => { if (err instanceof MacRefusedError) throw err; return { error: String(err) }; });
+      responses.push(js);
+      const url = linkFromResponse(js);
+      if (url) { registerSecret(url); return url; }
     }
-    registerSecret(cmd);
-    return cmd;
+    const direct = extractUrl(bare);
+    if (direct && !/\/\/(localhost|127\.0\.0\.1)[:/]/i.test(direct)) { registerSecret(direct); return direct; }
+    lastLinkFailure = { at: new Date().toISOString(), type: extra.type, cmd: raw, responses };
+    log.warn('Portail MAG : create_link sans adresse lisible', JSON.stringify(responses).slice(0, 400));
+    throw new Error('lien de lecture refusé par le portail');
   }
+}
+
+/** Dernier échec de create_link (pour le diagnostic ; toujours masqué avant affichage). */
+export let lastLinkFailure: { at: string; type: string; cmd: string; responses: unknown[] } | null = null;
+
+export function extractUrl(s: string): string | null {
+  const m = String(s ?? '').match(/(?:https?|rtmp|rtsp):\/\/[^\s"']+/i);
+  return m ? m[0] : null;
+}
+
+export function linkFromResponse(js: any): string | null {
+  if (!js) return null;
+  const candidates = typeof js === 'string' ? [js] : [js.cmd, js.url, js.link, js.data?.cmd];
+  for (const c of candidates) {
+    const url = extractUrl(String(c ?? ''));
+    if (url && !/\/\/(localhost|127\.0\.0\.1)[:/]/i.test(url)) return url;
+  }
+  return null;
 }
 
 function vodToEntries(v: any, category: string): RawEntry[] {

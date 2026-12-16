@@ -125,3 +125,14 @@ test('portail : chaînes transmises avant la fin du catalogue', async () => {
     assert.ok(steps.at(-1)! > 1);
   } finally { server.close(); }
 });
+
+test('create_link : formats de réponse des portails', async () => {
+  const { linkFromResponse, extractUrl } = await import('../src/sources/mag.ts');
+  assert.equal(linkFromResponse({ cmd: 'ffmpeg http://h/live/1.ts' }), 'http://h/live/1.ts');
+  assert.equal(linkFromResponse({ cmd: 'ffrt2 http://h/a.m3u8?t=1' }), 'http://h/a.m3u8?t=1');
+  assert.equal(linkFromResponse({ url: 'http://h/x' }), 'http://h/x');
+  assert.equal(linkFromResponse('http://h/y'), 'http://h/y');
+  assert.equal(linkFromResponse({ cmd: 'ffmpeg http://localhost/ch/1_' }), null);
+  assert.equal(linkFromResponse({ cmd: '' }), null);
+  assert.equal(extractUrl('auto http://h/z extra'), 'http://h/z');
+});
