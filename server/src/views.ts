@@ -5,6 +5,7 @@ import { CONTINENTS, countriesOf } from './catalog/countries.ts';
 import { normalizeName, QUALITY_RANK, stripAccents } from './catalog/normalize.ts';
 import { enqueue, lookupCached, takeEnrichedKeys, type Meta } from './tmdb.ts';
 import { tmdbOverrideGet, getSetting, setSetting } from './db.ts';
+import { adultesVisibles } from './adultes.ts';
 import { getCatalog } from './services.ts';
 import { log } from './log.ts';
 
@@ -208,16 +209,26 @@ export function setFavori(key: string, on: boolean): boolean {
   favVersion++;
   return on;
 }
-const favView = new Map<Kind, { base: Card[]; version: number; out: Card[] }>();
+const favView = new Map<Kind, { base: Card[]; version: number; adultes: boolean; out: Card[] }>();
 function withFavs(kind: Kind, base: Card[]): Card[] {
+  const adultes = adultesVisibles();
   const v = favView.get(kind);
-  if (v && v.base === base && v.version === favVersion) return v.out;
+  if (v && v.base === base && v.version === favVersion && v.adultes === adultes) return v.out;
   const favs = favKeys();
   // Un favori enregistré sur une version regroupée depuis compte pour la carte qui la représente.
   const reps = new Set([...favs].map(groupRep));
-  const out = reps.size ? base.map((c) => (reps.has(c.key) ? { ...c, fav: true, categories: [FAVORIS, ...c.categories] } : c)) : base;
-  favView.set(kind, { base, version: favVersion, out });
+  // Contenu adultes masqué (Paramètres, code à 4 chiffres) : absent des onglets, des catégories et de la recherche.
+  const visibles = adultes ? base : base.filter((c) => !c.categories.includes('Adultes'));
+  const out = reps.size ? visibles.map((c) => (reps.has(c.key) ? { ...c, fav: true, categories: [FAVORIS, ...c.categories] } : c)) : visibles;
+  favView.set(kind, { base, version: favVersion, adultes, out });
   return out;
+}
+
+/** Titre masqué (contenu adultes caché) : sa fiche n'est pas servie. */
+export function estMasque(key: string, kind: Kind): boolean {
+  if (adultesVisibles()) return false;
+  const rep = groupRep(key);
+  return !cardsOf(kind).some((c) => c.key === rep);
 }
 
 export function cardsOf(kind: Kind): Card[] {

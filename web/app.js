@@ -608,6 +608,7 @@ async function renderSettings() {
     <section class="panel"><h2>Apparence</h2><div class="themes" id="themes"></div></section>
     <section class="panel" id="tv-place"><h2>TV en direct</h2><p class="muted small">Continent et pays des chaînes. L'onglet TV en direct ne propose plus ensuite que la rubrique et la qualité.</p><div class="steps"></div></section>
     <section class="panel" id="mag-panel"></section>
+    <section class="panel" id="adultes-panel"></section>
     <form id="f" class="panel">
       <h2>Fiches TMDB</h2>
       <div class="field"><label for="tmdb">Clé API TMDB (gratuite, sur themoviedb.org → Paramètres → API)</label>
@@ -625,6 +626,7 @@ async function renderSettings() {
   renderThemes($('themes'));
   renderTvPlace($('tv-place'), s);
   renderMagPanel($('mag-panel'));
+  renderAdultesPanel($('adultes-panel'));
   $('f').onsubmit = async (e) => {
     e.preventDefault();
     try {
@@ -679,6 +681,41 @@ function magStatus(e) {
     : `<strong class="bad">● Arrêt en cours : ${e.connexions} connexion(s) encore ouverte(s)…</strong>`;
   const refus = e.refuseesDepuisArret ? ` ${e.refuseesDepuisArret} demande(s) bloquée(s) depuis l'arrêt.` : '';
   return `<p>${coupe}</p><p class="muted small">Aucune requête ne part vers le portail.${refus}${e.arreteA ? ` Arrêté ${e.arretAuto ? 'automatiquement (30 min sans activité) ' : ''}à ${heure(e.arreteA)}.` : ''}</p>`;
+}
+
+/** Paramètres › Contenu adultes : afficher / masquer, et changer le code, avec le code à 4 chiffres (demande de Xavier, 16/12). */
+async function renderAdultesPanel(el) {
+  const draw = (e) => {
+    el.innerHTML = `<h2>Contenu adultes</h2>
+      <p>${e.visibles ? '<strong>Affiché</strong> : la catégorie « Adultes » apparaît dans TV, Séries et Films.' : '<strong>Masqué</strong> : chaînes, films et séries pour adultes n\'apparaissent nulle part, recherche comprise.'}</p>
+      <p class="muted small">${e.codeDefini ? 'Chaque changement demande le code à 4 chiffres.' : 'Aucun code pour le moment : vous allez en choisir un.'}</p>
+      <div class="actions"><button class="btn primary" id="adultes-bascule">${e.visibles ? 'Masquer' : 'Afficher'}</button>
+      ${e.codeDefini ? '<button class="btn" id="adultes-code">Modifier le code</button>' : ''}</div>`;
+    el.querySelector('#adultes-bascule').onclick = () => codeDialog(e, { visibles: !e.visibles });
+    el.querySelector('#adultes-code')?.addEventListener('click', () => codeDialog(e, { visibles: e.visibles, changer: true }));
+  };
+  const codeDialog = (e, { visibles, changer = false }) => {
+    const champ = (id, label) => `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required></div>`;
+    const nouveau = changer || !e.codeDefini;
+    dialog.innerHTML = `<h2>${changer ? 'Modifier le code' : visibles ? 'Afficher le contenu adultes' : 'Masquer le contenu adultes'}</h2>
+      <form id="cf">${e.codeDefini ? champ('code', changer ? 'Code actuel' : 'Code à 4 chiffres') : ''}
+      ${nouveau ? champ('n1', 'Nouveau code (4 chiffres)') + champ('n2', 'Nouveau code, encore une fois') : ''}
+      <div class="actions"><button class="btn primary">Valider</button><button type="button" class="btn" id="cancel">Annuler</button></div></form>`;
+    dialog.showModal();
+    dialog.querySelector('#cancel').onclick = () => dialog.close();
+    dialog.querySelector('#cf').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const v = (id) => dialog.querySelector(`#${id}`)?.value.trim();
+      if (nouveau && v('n1') !== v('n2')) { toast('Les deux nouveaux codes sont différents', true); return; }
+      try {
+        const r = await api('/api/adultes', { method: 'POST', body: { visibles, code: v('code'), nouveauCode: nouveau ? v('n1') : undefined } });
+        dialog.close();
+        toast(changer ? 'Code modifié' : r.visibles ? 'Contenu adultes affiché' : 'Contenu adultes masqué');
+        draw(r);
+      } catch (err) { toast(err.message, true); }
+    };
+  };
+  try { draw(await api('/api/adultes')); } catch (err) { el.innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
 }
 
 async function renderMagPanel(el) {

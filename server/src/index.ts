@@ -9,10 +9,11 @@ import { suggestions } from './sources/suggested.ts';
 import { parseImport, detectFormat } from './sources/table.ts';
 import { proposeMac, isValidMac, MAG_MODELS, MacRefusedError, MAC_REFUSED, lastLinkFailure } from './sources/mag.ts';
 import { scanLibrary, needsTranscode, getUserData, streamPath, savePosition, setPlayed, jfFetch, resolveUserId, type JellyfinConfig } from './sources/jellyfin.ts';
+import { etatAdultes, reglerAdultes, CodeError } from './adultes.ts';
 import { filmAacUrl, handleProxy, handleRemux, hasFfmpeg, proxyUrl, remuxUrl } from './proxy.ts';
 import * as svc from './services.ts';
 import { activerEmulateur, arreterEmulateur, etatEmulateur, initEmulateur, MagStoppedError, priseReglages, setPriseReglages, emulateurActif, signalerLecture } from './emulateur.ts';
-import { tabView, categoryView, searchView, invalidateCards, refreshFicheCards, warmCards, groupRep, setFavori, type SortKey } from './views.ts';
+import { tabView, categoryView, searchView, invalidateCards, refreshFicheCards, warmCards, groupRep, setFavori, estMasque, type SortKey } from './views.ts';
 import { itemDetail } from './detail.ts';
 import { search as tmdbSearch, setEnrichmentListener, enrichmentPending, tmdbEnabled } from './tmdb.ts';
 
@@ -262,7 +263,7 @@ route('GET', '/api/search', ({ query }) => searchView(query.get('q') || ''));
 
 function itemOr404(key: string | null) {
   const item = key ? svc.getCatalog().byKey.get(key) : undefined;
-  if (!item) throw new HttpError(404, 'Titre introuvable (source désactivée ou flux hors service ?)');
+  if (!item || estMasque(item.key, item.kind)) throw new HttpError(404, 'Titre introuvable (source désactivée ou flux hors service ?)');
   return item;
 }
 route('GET', '/api/item', ({ query }) => itemDetail(itemOr404(query.get('key'))));
@@ -281,6 +282,14 @@ route('POST', '/api/item/stream', async ({ body }) => {
   }
   svc.invalidateCatalog();
   return { ok: true };
+});
+
+// Contenu adultes affiché ou masqué, protégé par un code à 4 chiffres.
+route('GET', '/api/adultes', () => etatAdultes());
+route('POST', '/api/adultes', async ({ body }) => {
+  const b = await body();
+  try { return reglerAdultes({ visibles: !!b.visibles, code: b.code, nouveauCode: b.nouveauCode }); }
+  catch (err) { if (err instanceof CodeError) throw new HttpError(403, err.message); throw err; }
 });
 
 // Favoris : ajout / retrait depuis la fiche.

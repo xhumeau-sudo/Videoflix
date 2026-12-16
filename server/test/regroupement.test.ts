@@ -88,3 +88,38 @@ test('listes de choix par ordre alphabétique, fourre-tout à la fin', async () 
   const { alpha } = await import('../src/views.ts');
   assert.deepEqual(alpha(['Thriller', 'Nouveautés', 'Autres', 'Action', 'Émissions', 'Comédie']), ['Action', 'Comédie', 'Émissions', 'Nouveautés', 'Thriller', 'Autres']);
 });
+
+test('contenu adultes : masqué ou affiché avec le code à 4 chiffres, code modifiable, essais limités', async () => {
+  const { reglerAdultes, etatAdultes } = await import('../src/adultes.ts');
+  const { cardsOf, estMasque } = await import('../src/views.ts');
+  const { setSetting } = await import('../src/db.ts');
+  replaceEntries(src.id, [
+    ...versions.map(([name, , q], i) => ({ name, url: `http://cdn/vod/${i}.mkv`, group: '|FR| HORREUR', kind: 'movie' as const, quality: q, year: 2026 })),
+    { name: 'Backrooms', url: 'http://cdn/vod/b.mkv', group: '|FR| HORREUR', kind: 'movie' as const, quality: '4K' as const, year: 2026 },
+    { name: 'Chaîne charme', url: 'http://cdn/live/x.ts', group: 'ADULTS | OTT', kind: 'live' as const, quality: 'HD' as const },
+  ]);
+  const svc = await import('../src/services.ts');
+  svc.invalidateCatalog();
+  invalidateCards();
+  const charme = () => cardsOf('live').filter((c) => c.title === 'Chaîne charme');
+  assert.equal(etatAdultes().visibles, true, 'affiché tant qu\'aucun code n\'est choisi');
+  assert.equal(charme().length, 1);
+  assert.throws(() => reglerAdultes({ visibles: false }), /code à 4 chiffres/, 'le premier changement fait choisir un code');
+  reglerAdultes({ visibles: false, nouveauCode: '1234' });
+  assert.equal(charme().length, 0, 'masqué');
+  assert.equal(searchView('charme').results.live.length, 0, 'absent de la recherche');
+  const key = [...getCatalog().byKey.values()].find((i) => i.title === 'Chaîne charme')!.key;
+  assert.equal(estMasque(key, 'live'), true, 'fiche non servie');
+  assert.throws(() => reglerAdultes({ visibles: true, code: '0000' }), /Code incorrect/);
+  // Modifier le code : avec l'ancien.
+  reglerAdultes({ visibles: false, code: '1234', nouveauCode: '4321' });
+  assert.throws(() => reglerAdultes({ visibles: true, code: '1234' }), /Code incorrect/);
+  reglerAdultes({ visibles: true, code: '4321' });
+  assert.equal(charme().length, 1, 'de nouveau affiché');
+  // 5 codes faux de suite : bloqué une minute, même avec le bon code.
+  for (let i = 0; i < 5; i++) assert.throws(() => reglerAdultes({ visibles: false, code: '9999' }), /Code incorrect/);
+  assert.throws(() => reglerAdultes({ visibles: false, code: '4321' }, Date.now() + 1), /Trop d'essais/);
+  reglerAdultes({ visibles: true, code: '4321' }, Date.now() + 61_000);
+  assert.ok(!JSON.stringify(etatAdultes()).includes('4321'));
+  setSetting('codeAdultes', null);
+});
