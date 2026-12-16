@@ -39,6 +39,7 @@ export function openDb(file: string): DatabaseSync {
     );
     CREATE INDEX IF NOT EXISTS entries_source ON entries(source_id);
     CREATE INDEX IF NOT EXISTS entries_source_url ON entries(source_id, url);
+    CREATE INDEX IF NOT EXISTS entries_export ON entries(source_id, kind, grp COLLATE NOCASE, name COLLATE NOCASE);
     CREATE TABLE IF NOT EXISTS tmdb_cache (key TEXT PRIMARY KEY, data TEXT NOT NULL, fetched_at TEXT NOT NULL DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS tmdb_override (item_key TEXT PRIMARY KEY, tmdb_id INTEGER NOT NULL, media_type TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS stream_choice (item_key TEXT PRIMARY KEY, source_id INTEGER NOT NULL, url TEXT NOT NULL);

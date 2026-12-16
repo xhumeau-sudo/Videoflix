@@ -6,6 +6,7 @@ import * as db from './db.ts';
 import type { Kind, SourceType } from './types.ts';
 import { log, mask } from './log.ts';
 import { suggestions } from './sources/suggested.ts';
+import { parseImport, detectFormat } from './sources/table.ts';
 import { proposeMac, isValidMac, MAG_MODELS, MacRefusedError, MAC_REFUSED, lastLinkFailure } from './sources/mag.ts';
 import { scanLibrary, needsTranscode, getUserData, streamPath, savePosition, setPlayed, jfFetch, resolveUserId, type JellyfinConfig } from './sources/jellyfin.ts';
 import { handleProxy, handleRemux, hasFfmpeg, proxyUrl, remuxUrl } from './proxy.ts';
@@ -107,16 +108,20 @@ route('POST', '/api/sources', async ({ body }) => {
   return publicSource(db.getSource(src.id)!);
 });
 
-// Import d'un fichier M3U : le corps est le contenu du fichier.
+// Import d'un fichier : playlist M3U, tableau Excel (.xlsx) ou CSV, liste d'adresses. Le corps est le fichier tel quel.
 route('POST', '/api/sources/upload', async ({ req, query }) => {
   const name = String(query.get('name') || '').trim();
   if (!name) throw new HttpError(400, 'Donnez un nom à la source');
-  const text = (await readBody(req)).toString('utf8');
-  if (!text.includes('#EXTINF') && !/^https?:\/\//m.test(text)) throw new HttpError(400, 'Ce fichier ne ressemble pas à une playlist M3U');
+  const file = String(query.get('file') || 'liste.m3u');
+  const buf = await readBody(req);
+  let entries;
+  try { entries = parseImport(buf, file); } catch (err) { throw new HttpError(400, (err as Error).message); }
+  if (!entries.length) throw new HttpError(400, 'Aucune adresse de flux trouvée dans ce fichier (M3U, Excel, CSV ou liste attendus)');
+  const ext = { xlsx: 'xlsx', csv: 'csv', m3u: 'm3u', liste: 'txt' }[detectFormat(buf, file)];
   const src = db.createSource(name, 'm3u-file', {});
-  const path = join(DATA, 'uploads', `${src.id}.m3u`);
-  writeFileSync(path, text);
-  db.updateSource(src.id, { config: { path } });
+  const path = join(DATA, 'uploads', `${src.id}.${ext}`);
+  writeFileSync(path, buf);
+  db.updateSource(src.id, { config: { path, file } });
   await svc.refreshSource(src.id).catch(() => {});
   return publicSource(db.getSource(src.id)!);
 });
@@ -197,6 +202,7 @@ route('GET', '/api/sources/:id/export', async ({ params, query, req, res }) => {
     : { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${base}.csv"` });
   // BOM : accents lus correctement par Excel
   res.write(m3u ? '#EXTM3U\n' : '\uFEFF' + ['Titre', 'Série', 'Saison', 'Épisode', 'Catégorie', 'Onglet', 'Qualité', 'État', 'Adresse'].join(';') + '\r\n');
+  await new Promise<void>((r) => setImmediate(r));   // en-têtes partis avant le tri par SQLite
   let closed = false;
   req.on('close', () => { closed = true; });
   let chunk: string[] = [];

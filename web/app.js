@@ -7,7 +7,7 @@ const dialog = document.getElementById('dialog');
 const TAB_KIND = { live: 'live', series: 'series', movies: 'movie' };
 const KIND_TAB = { live: 'live', series: 'series', movie: 'movies' };
 const KIND_LABEL = { live: 'TV en direct', series: 'Séries', movie: 'Films' };
-const TYPE_LABEL = { 'm3u-file': 'Fichier M3U', 'm3u-url': 'Adresse M3U/M3U8', jellyfin: 'Bibliothèque Jellyfin (NAS)', mag: 'Portail MAG', archive: 'Archive.org', blender: 'Films libres Blender' };
+const TYPE_LABEL = { 'm3u-file': 'Fichier importé', 'm3u-url': 'Adresse M3U/M3U8', jellyfin: 'Bibliothèque Jellyfin (NAS)', mag: 'Portail MAG', archive: 'Archive.org', blender: 'Films libres Blender' };
 
 // ---------------------------------------------------------------------------
 // Routeur
@@ -414,13 +414,13 @@ async function sourceDialog(existing) {
   dialog.innerHTML = `<h2>${existing ? 'Modifier la source' : 'Ajouter une source'}</h2>
     <form id="f">
       ${existing ? '' : `<div class="field"><label for="type">Type</label><select id="type">
-        <option value="m3u-url">Adresse M3U/M3U8</option><option value="m3u-file">Fichier M3U importé</option>
+        <option value="m3u-url">Adresse M3U/M3U8</option><option value="m3u-file">Fichier importé (M3U, Excel, CSV, liste)</option>
         <option value="jellyfin">Bibliothèque Jellyfin (NAS)</option><option value="mag">Portail MAG (abonnement)</option></select></div>
       <div class="field"><label for="name">Nom de la source</label><input id="name" required></div>`}
       <div data-for="m3u-url"><div class="field"><label for="url">Adresse de la playlist</label><input id="url" type="url" value="${esc(c.url || '')}" placeholder="https://…/playlist.m3u8"></div>
         <label class="check"><input type="checkbox" id="liveOnly" ${c.liveOnly ? 'checked' : ''}> Liste de chaînes : tout ranger dans TV en direct</label>
         <label class="check"><input type="checkbox" id="frenchOnly" ${c.frenchOnly ? 'checked' : ''}> Ne garder que le français</label></div>
-      <div data-for="m3u-file"><div class="field"><label for="file">Fichier .m3u / .m3u8</label><input id="file" type="file" accept=".m3u,.m3u8,audio/x-mpegurl,application/vnd.apple.mpegurl,text/plain"></div></div>
+      <div data-for="m3u-file"><div class="field"><label for="file">Playlist M3U, tableau Excel (.xlsx) ou CSV, ou liste d'adresses (.txt, une par ligne)</label><input id="file" type="file" accept=".m3u,.m3u8,.xlsx,.csv,.tsv,.txt,audio/x-mpegurl,application/vnd.apple.mpegurl,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></div></div>
       <div data-for="jellyfin">
         <div class="field"><label for="jurl">Adresse du serveur Jellyfin</label><input id="jurl" type="url" value="${esc(c.url || '')}" placeholder="http://192.168.1.10:8096"></div>
         <div class="field"><label for="jkey">Clé API Jellyfin</label><input id="jkey" value="${esc(c.apiKey || '')}" placeholder="Tableau de bord Jellyfin → Clés API" autocomplete="off"></div>
@@ -459,7 +459,8 @@ async function sourceDialog(existing) {
       else if (t === 'm3u-file') {
         const f = $('file').files[0];
         if (!f) return toast('Choisissez un fichier', true);
-        await api(`/api/sources/upload?name=${encodeURIComponent($('name').value)}`, { method: 'POST', raw: await f.text() });
+        const r = await api(`/api/sources/upload?name=${encodeURIComponent($('name').value)}&file=${encodeURIComponent(f.name)}`, { method: 'POST', raw: await f.arrayBuffer(), type: 'application/octet-stream' });
+        toast(`${r.entryCount} entrée(s) importée(s)`);
       } else await api('/api/sources', { method: 'POST', body: { name: $('name').value, type: t, config } });
       dialog.close();
       toast(existing ? 'Source modifiée : pensez à la rafraîchir' : 'Source ajoutée, récupération en cours…');
@@ -496,6 +497,7 @@ async function suggestedDialog() {
 async function renderSettings() {
   const s = await api('/api/settings');
   view.innerHTML = `<div class="page-head"><h1>Paramètres</h1></div>
+    <section class="panel"><h2>Apparence</h2><div class="themes" id="themes"></div></section>
     <section class="panel" id="mag-panel"></section>
     <form id="f" class="panel">
       <h2>Fiches TMDB</h2>
@@ -511,6 +513,7 @@ async function renderSettings() {
     </form>
     <p class="muted small">Vidéoflix version ${esc(s.version)}. Fiches des films et séries : TMDB (This product uses the TMDB API but is not endorsed or certified by TMDB).</p>`;
   const $ = (id) => view.querySelector(`#${id}`);
+  renderThemes($('themes'));
   renderMagPanel($('mag-panel'));
   $('f').onsubmit = async (e) => {
     e.preventDefault();
@@ -520,6 +523,30 @@ async function renderSettings() {
       render();
     } catch (err) { toast(err.message, true); }
   };
+}
+
+// ---------------------------------------------------------------------------
+// Thèmes : gardés sur cet appareil (chaque écran peut avoir le sien)
+// ---------------------------------------------------------------------------
+const THEMES = [
+  ['', 'Nuit dorée', ['#0e0f13', '#20232c', '#e8b04a']],
+  ['minuit', 'Bleu minuit', ['#0b1020', '#1a2440', '#5aa9ff']],
+  ['cinema', 'Salle de cinéma', ['#0d0a0b', '#23191c', '#e5484d']],
+  ['foret', 'Forêt', ['#0c120f', '#1b2820', '#5cc98a']],
+  ['violet', 'Violet', ['#110d18', '#241c32', '#b98cff']],
+  ['clair', 'Clair', ['#f4f5f8', '#ffffff', '#c98a12']],
+  ['contraste', 'Contraste élevé', ['#000000', '#111111', '#ffd400']],
+];
+function applyTheme(t) {
+  if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  try { if (t) localStorage.setItem('vfx:theme', t); else localStorage.removeItem('vfx:theme'); } catch {}
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--bg').trim());
+}
+function renderThemes(el) {
+  const cur = document.documentElement.dataset.theme || '';
+  el.innerHTML = THEMES.map(([id, label, sw]) => `<button type="button" class="theme-choice ${cur === id ? 'active' : ''}" data-theme-id="${id}">
+    <div class="sw">${sw.map((c) => `<span style="background:${c}"></span>`).join('')}</div>${esc(label)}</button>`).join('');
+  el.querySelectorAll('[data-theme-id]').forEach((b) => b.addEventListener('click', () => { applyTheme(b.dataset.themeId); renderThemes(el); }));
 }
 
 // ---------------------------------------------------------------------------

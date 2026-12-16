@@ -65,7 +65,7 @@ export function toCard(item: Item): Card {
   return {
     key: item.key, kind: item.kind, title: item.title, image: meta?.poster ?? item.logo, year, quality: item.quality,
     nas: item.nas, genres, rating: meta?.rating,
-    categories: computeCategories({ kind: item.kind, genreIds: meta?.genreIds, genreNames: genres, groups: item.groups, year, fromArchive: item.fromArchive, isNew: isRecent(item.addedAt) }),
+    categories: computeCategories({ kind: item.kind, title: item.title, genreIds: meta?.genreIds, genreNames: genres, groups: item.groups, year, fromArchive: item.fromArchive, isNew: isRecent(item.addedAt) }),
     isNew: isRecent(item.addedAt),
     streams: item.streams.length, episodes: item.episodes?.length,
   };

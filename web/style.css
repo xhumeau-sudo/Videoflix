@@ -144,3 +144,16 @@ dialog h2 { margin-top: 0; }
 @media (max-width: 700px) { .source { grid-template-columns: 1fr; } }
 .icon-btn.spin svg { animation: vfx-spin 1s linear infinite; }
 @keyframes vfx-spin { to { transform: rotate(360deg); } }
+
+/* Thèmes (Paramètres › Apparence) : seules les couleurs changent */
+:root[data-theme="minuit"] { --bg: #0b1020; --panel: #121a30; --panel2: #1a2440; --line: #26335a; --text: #e8edf9; --muted: #96a3c4; --accent: #5aa9ff; }
+:root[data-theme="cinema"] { --bg: #0d0a0b; --panel: #181214; --panel2: #23191c; --line: #34252a; --text: #f3ece9; --muted: #b39f9a; --accent: #e5484d; }
+:root[data-theme="foret"] { --bg: #0c120f; --panel: #131c17; --panel2: #1b2820; --line: #28392e; --text: #e8f1eb; --muted: #9db3a5; --accent: #5cc98a; }
+:root[data-theme="violet"] { --bg: #110d18; --panel: #1a1424; --panel2: #241c32; --line: #352a48; --text: #f0eaf8; --muted: #ab9fc0; --accent: #b98cff; }
+:root[data-theme="clair"] { --bg: #f4f5f8; --panel: #ffffff; --panel2: #eceef3; --line: #d8dce5; --text: #15171c; --muted: #5d6475; --accent: #c98a12; --danger: #c93c3c; --ok: #24914f; color-scheme: light; }
+:root[data-theme="contraste"] { --bg: #000; --panel: #000; --panel2: #111; --line: #fff; --text: #fff; --muted: #ddd; --accent: #ffd400; --danger: #ff6b6b; --ok: #3dff8a; }
+.themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 8px 0; }
+.theme-choice { border: 2px solid var(--line); border-radius: 12px; padding: 10px; background: var(--panel2); cursor: pointer; text-align: left; }
+.theme-choice.active { border-color: var(--accent); }
+.theme-choice .sw { display: flex; gap: 4px; margin-bottom: 6px; }
+.theme-choice .sw span { width: 22px; height: 22px; border-radius: 6px; border: 1px solid rgba(128,128,128,.4); }

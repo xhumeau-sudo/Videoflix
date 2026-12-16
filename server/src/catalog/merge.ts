@@ -1,5 +1,5 @@
 import type { Entry, Kind, Quality, SourceType, StreamStatus } from '../types.ts';
-import { normalizeName, QUALITY_RANK } from './normalize.ts';
+import { isSeparator, normalizeName, QUALITY_RANK } from './normalize.ts';
 
 export interface StreamInfo {
   id: number;           // id de l'entrée
@@ -91,6 +91,9 @@ export function buildCatalog(entries: Entry[], sources: SourceInfo[], choices: M
 
   for (const e of sorted) {
     if (!srcById.has(e.sourceId)) continue;
+    // Intitulés de rubrique du fournisseur (« ♠♦♣---|FR| FRANCE HEVC |FR|---♠♣ ») déjà en base : jamais affichés,
+    // sans attendre le prochain rechargement du portail.
+    if (e.kind === 'live' && isSeparator(e.name)) continue;
     const kind = e.kind;
     const display = kind === 'series' ? (e.seriesName || e.name) : e.name;
     const norm = normalizeName(display);

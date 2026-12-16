@@ -4,7 +4,7 @@ import { stripAccents } from './normalize.ts';
 export const CATEGORY_ORDER = [
   'Nouveautés', 'Films anciens', 'Action', 'Aventure', 'Animation', 'Comédie', 'Policier', 'Thriller', 'Horreur',
   'Science-fiction', 'Fantastique', 'Drame', 'Romance', 'Documentaire', 'Jeunesse', 'Histoire',
-  'Guerre', 'Western', 'Musique', 'Super-héros', 'Arts martiaux', 'Films de Noël', 'Spectacles', 'Téléréalité', 'Autres',
+  'Guerre', 'Western', 'Musique', 'Super-héros', 'Arts martiaux', 'Films de Noël', 'Spectacles', 'Téléréalité', 'Autres', 'Adultes',
 ];
 
 /** Genres TMDB (films et séries) → catégories. */
@@ -52,7 +52,15 @@ export function categoriesFromGenreNames(names: string[]): string[] {
  * Catégories finales d'un film ou d'une série : d'après sa fiche (genres TMDB ou Jellyfin) ; tant
  * que la fiche manque, d'après la rubrique du fournisseur. « Nouveautés » si arrivé récemment.
  */
-export function computeCategories(opts: { genreIds?: number[]; genreNames?: string[]; groups?: string[]; year?: number; fromArchive?: boolean; isNew?: boolean; kind: 'movie' | 'series' }): string[] {
+// Films érotiques et rubriques adultes du fournisseur (« |FR| EROTIQUE », « XXX », « +18 »…) : rangés dans « Adultes »
+// et nulle part ailleurs (jamais dans Drame, Romance ou Nouveautés), demande de Xavier du 16/12.
+const ADULT_RE = /\bxxx\b|\badult(?:es|s|e)?\b(?! swim| alternative| contemporary)|\b18 ?\+|\+ ?18\b|\bporn|\berotic|\berotique|\berotik|\bhentai\b|\bdorcel\b|\bhustler\b|\bbrazzers\b|\bplayboy\b|\bpour adultes\b/;
+export function isAdult(texts: (string | undefined)[]): boolean {
+  return ADULT_RE.test(stripAccents(texts.filter(Boolean).join(' | ')).toLowerCase());
+}
+
+export function computeCategories(opts: { genreIds?: number[]; genreNames?: string[]; groups?: string[]; year?: number; fromArchive?: boolean; isNew?: boolean; kind: 'movie' | 'series'; title?: string }): string[] {
+  if (isAdult([...(opts.groups ?? []), opts.title])) return ['Adultes'];
   const set = new Set<string>([
     ...categoriesFromTmdbGenres(opts.genreIds ?? []),
     ...categoriesFromGenreNames(opts.genreNames ?? []),
@@ -68,6 +76,7 @@ export function computeCategories(opts: { genreIds?: number[]; genreNames?: stri
 
 /** Rubriques d'une chaîne en direct : group-title des listes publiques, sinon mots-clés du groupe et du nom. */
 export function liveCategories(group: string | undefined, names: string[] = []): string[] {
+  if (isAdult([group, ...names])) return ['Adultes'];
   const out = new Set<string>();
   const parts = (group ?? '').split(/[;|]/).map((g) => g.trim()).filter(Boolean);
   for (const p of parts) { const t = LIVE_GROUP_FR[p.toLowerCase()]; if (t && t !== 'Autres') out.add(t); }

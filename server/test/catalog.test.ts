@@ -173,3 +173,23 @@ test('séparateurs décorés et faux « adultes »', async () => {
   assert.ok(!liveCategories('USA | OTT', ['|US| MUSIC CHOICE VIDEO ADULT ALTERNATIVE']).includes('Adultes'));
   assert.ok(liveCategories('XXX | OTT', ['|FR| DORCEL TV']).includes('Adultes'));
 });
+
+test('films érotiques et rubriques adultes du fournisseur rangés dans « Adultes », et seulement là (16/12)', () => {
+  assert.deepEqual(computeCategories({ kind: 'movie', genreIds: [18, 10749], groups: ['|FR| EROTIQUE'] }), ['Adultes']);
+  assert.deepEqual(computeCategories({ kind: 'movie', groups: ['XXX ADULT +18'], isNew: true }), ['Adultes']);
+  assert.deepEqual(computeCategories({ kind: 'movie', genreIds: [18], groups: ['|FR| DRAME'], title: 'Emmanuelle (film érotique)' }), ['Adultes']);
+  assert.deepEqual(computeCategories({ kind: 'movie', genreIds: [16], groups: ['ADULT SWIM'] }), ['Animation']);
+  assert.deepEqual(computeCategories({ kind: 'movie', genreIds: [35], groups: ['|FR| COMEDIE'], title: 'Sexy Dance' }), ['Comédie']);
+});
+
+test('chaînes érotiques et adultes : seulement dans « Adultes » (16/12)', () => {
+  assert.deepEqual(liveCategories('|FR| EROTIQUE', ['Canal Charme Cinema']), ['Adultes']);
+  assert.deepEqual(liveCategories('|FR| CINEMA', ['Dorcel TV HD']), ['Adultes']);
+  assert.deepEqual(liveCategories('|US| KIDS', ['Adult Swim']), ['Jeunesse']);
+});
+
+test('intitulé de rubrique déjà en base (« ♠♦♣---|FR| FRANCE HEVC |FR|---♠♣ ») : pas affiché comme une chaîne', () => {
+  const e = (id: number, name: string): Entry => ({ id, sourceId: 1, kind: 'live', name, url: `mag:itv:${id}`, quality: '', status: 'unknown' } as Entry);
+  const items = buildCatalog([e(1, '♠♦♣---|FR| FRANCE HEVC |FR|---♠♣'), e(2, '|FR| TF1 HD')], [{ id: 1, name: 'Box', type: 'mag', enabled: true } as any]);
+  assert.deepEqual(items.map((i) => i.title), ['TF1']);
+});

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import * as db from './db.ts';
 import type { Entry, Kind, Quality, RawEntry, Source } from './types.ts';
 import { parseM3U } from './sources/m3u.ts';
+import { parseImport } from './sources/table.ts';
 import { blenderFilms } from './sources/suggested.ts';
 import { fetchArchiveFilms } from './sources/archive.ts';
 import { fetchJellyfinLibrary, type JellyfinConfig } from './sources/jellyfin.ts';
@@ -90,7 +91,7 @@ async function doRefresh(id: number): Promise<Source> {
     const c = src.config;
     switch (src.type) {
       case 'm3u-url': raw = parseM3U(await fetchText(c.url, { timeoutMs: 60000 }), c.url); break;
-      case 'm3u-file': raw = parseM3U(readFileSync(c.path, 'utf8')); break;
+      case 'm3u-file': raw = parseImport(readFileSync(c.path), c.file || c.path); break;
       case 'blender': raw = blenderFilms(); break;
       case 'archive': raw = await fetchArchiveFilms(Number(c.maxItems) || 300); break;
       case 'jellyfin': {
