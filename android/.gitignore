@@ -4,3 +4,4 @@ app/build/
 local.properties
 *.jks
 *.keystore
+!app/videoflix-debug.keystore

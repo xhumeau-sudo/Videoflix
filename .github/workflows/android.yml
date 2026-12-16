@@ -28,7 +28,7 @@ jobs:
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/videoflix.keystore"
             echo "VFX_KEYSTORE_FILE=$RUNNER_TEMP/videoflix.keystore" >> "$GITHUB_ENV"
           else
-            echo "::warning::Secret VFX_KEYSTORE_B64 absent : APK signé avec une clé de debug."
+            echo "Secret VFX_KEYSTORE_B64 absent : APK signé avec la clé debug fixe du dépôt."
           fi
 
       - name: Compilation
