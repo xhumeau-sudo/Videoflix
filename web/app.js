@@ -222,8 +222,11 @@ async function renderItem(key) {
   const streamRows = (streams, bestId, ctx) => streams.map((s) => `<tr>
       <td>${esc(s.label)}${s.nas ? ' <span class="badge nas">NAS</span>' : ''}${s.id === bestId ? ' <span class="badge ok">par défaut</span>' : ''}
         ${s.origin ? `<div class="origin">${esc(s.origin)}</div>` : ''}</td>
-      <td class="actions"><button class="btn" data-play="${s.id}" ${s.status === 'dead' ? 'disabled' : ''}>Lire</button>
-        ${s.id !== bestId && s.status !== 'dead' ? `<button class="btn" data-choose="${s.id}" ${ctx}>Choisir par défaut</button>` : ''}</td></tr>`).join('');
+      <td class="icon-cell"><div class="icon-grid two">
+        <button class="icon-btn play" data-play="${s.id}" ${s.status === 'dead' ? 'disabled' : ''} title="Lire" aria-label="Lire">${ICONS.play}</button>
+        ${s.id === bestId ? `<span class="icon-btn star on" title="Flux par défaut" aria-label="Flux par défaut">${ICONS.starOn}</span>`
+          : s.status !== 'dead' ? `<button class="icon-btn star" data-choose="${s.id}" ${ctx} title="Choisir par défaut" aria-label="Choisir par défaut">${ICONS.star}</button>` : '<span class="icon-btn empty"></span>'}
+      </div></td></tr>`).join('');
 
   let seasonsHtml = '';
   if (d.kind === 'series') {
@@ -331,6 +334,9 @@ const ICONS = {
   m3u: ICON('<path d="M3 6h12M3 12h12M3 18h7"/><path d="M17 14v7l4-3.5Z"/>'),
   edit: ICON('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>'),
   scan: ICON('<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>'),
+  play: ICON('<path d="M7 4v16l13-8Z" fill="currentColor"/>'),
+  star: ICON('<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9Z"/>'),
+  starOn: ICON('<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9Z" fill="currentColor"/>'),
   del: ICON('<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/>'),
 };
 function sourceActions(s) {
