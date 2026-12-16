@@ -24,6 +24,8 @@ export interface Card {
   countries?: string[];            // chaînes en direct
   continents?: string[];
   isNew?: boolean;
+  tmdbId?: number;                 // films / séries : regroupement des versions (langues, qualités)
+  aka?: string[];                  // autres titres regroupés sous cette carte (recherche)
 }
 
 /** Arrivé lors d'une mise à jour de moins de 14 jours. */
@@ -59,7 +61,7 @@ export function toCard(item: Item): Card {
       isNew: isRecent(item.addedAt),
     };
   }
-  const { meta } = metaFor(item);
+  const { meta, source } = metaFor(item);
   const year = meta?.year ?? item.year;
   const genres = meta?.genres ?? [];
   return {
@@ -68,8 +70,68 @@ export function toCard(item: Item): Card {
     categories: computeCategories({ kind: item.kind, title: item.title, genreIds: meta?.genreIds, genreNames: genres, groups: item.groups, year, fromArchive: item.fromArchive, isNew: isRecent(item.addedAt) }),
     isNew: isRecent(item.addedAt),
     streams: item.streams.length, episodes: item.episodes?.length,
+    tmdbId: source === 'tmdb' ? meta?.tmdbId : undefined,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Un film = une carte (demande de Xavier, 16/12) : les versions d'un même film en d'autres langues ou qualités
+// (« Apocalipsis Z: Nuevo mundo », « Apocalypse Z : Nouveau Monde », … (DV)) ont la même fiche TMDB :
+// elles sont regroupées sous une seule carte, au titre français de la fiche, et la fiche propose toutes les versions.
+// ---------------------------------------------------------------------------
+/** Clé de la carte regroupée → clés de tous les titres regroupés (la première est la carte). */
+let groups = new Map<string, string[]>();
+const memberOf = new Map<string, string>();
+
+function frTitle(c: Card): string | undefined {
+  const it = getCatalog().byKey.get(c.key);
+  return it ? metaFor(it).meta?.title : undefined;
+}
+
+export function groupCards(cards: Card[]): Card[] {
+  const byId = new Map<number, Card[]>();
+  const out: (Card | number)[] = [];
+  for (const c of cards) {
+    if (c.tmdbId == null || c.kind === 'live') { out.push(c); continue; }
+    let g = byId.get(c.tmdbId);
+    if (!g) { g = []; byId.set(c.tmdbId, g); out.push(c.tmdbId); }
+    g.push(c);
+  }
+  for (const [k, members] of groups) { for (const m of members) memberOf.delete(m); groups.delete(k); }
+  return out.map((x) => {
+    if (typeof x !== 'number') return x;
+    const members = byId.get(x)!;
+    if (members.length === 1) return members[0];
+    const fr = frTitle(members[0]);
+    const nfr = fr ? normalizeName(fr) : '';
+    // Carte principale : NAS, sinon la version au titre français, sinon celle qui a le plus de flux.
+    const rep = [...members].sort((a, b) => Number(b.nas) - Number(a.nas)
+      || Number(normalizeName(b.title) === nfr) - Number(normalizeName(a.title) === nfr) || b.streams - a.streams)[0];
+    const keys = [rep.key, ...members.filter((m) => m !== rep).map((m) => m.key)];
+    groups.set(rep.key, keys);
+    for (const k of keys) memberOf.set(k, rep.key);
+    const best = members.reduce((q, m) => (QUALITY_RANK[m.quality as keyof typeof QUALITY_RANK] ?? 0) > (QUALITY_RANK[q as keyof typeof QUALITY_RANK] ?? 0) ? m.quality : q, rep.quality);
+    return {
+      ...rep,
+      title: fr || rep.title,
+      quality: best,
+      nas: members.some((m) => m.nas),
+      streams: members.reduce((n, m) => n + m.streams, 0),
+      episodes: rep.episodes != null ? Math.max(...members.map((m) => m.episodes ?? 0)) : undefined,
+      categories: [...new Set(members.flatMap((m) => m.categories))].filter((cat) => cat !== 'Adultes' || rep.categories.includes('Adultes')),
+      isNew: members.some((m) => m.isNew),
+      aka: [...new Set(members.map((m) => m.title))].filter((t) => t !== (fr || rep.title)),
+    };
+  });
+}
+
+/** Clés de tous les titres regroupés avec celui-ci (lui seul s'il n'est pas regroupé). */
+export function groupKeys(key: string): string[] {
+  const rep = memberOf.get(key);
+  return rep ? groups.get(rep)! : [key];
+}
+/** Carte qui représente ce titre (lui-même s'il n'est pas regroupé). */
+export function groupRep(key: string): string { return memberOf.get(key) ?? key; }
 
 export interface Filters { quality?: string; category?: string; genre?: string; q?: string; continent?: string; country?: string; sort?: SortKey }
 
@@ -83,13 +145,13 @@ function matches(card: Card, f: Filters): boolean {
   if (f.genre && !card.genres.includes(f.genre)) return false;
   if (f.q) {
     const q = normalizeName(f.q);
-    if (q && !normalizeName(card.title).includes(q)) return false;
+    if (q && !normalizeName(card.title).includes(q) && !card.aka?.some((t) => normalizeName(t).includes(q))) return false;
   }
   return true;
 }
 
 // Cartes mises en cache tant que le catalogue et les fiches ne changent pas.
-let cardCache: { catalog: object; cards: Map<Kind, Card[]> } | null = null;
+let cardCache: { catalog: object; cards: Map<Kind, Card[]>; raw: Map<Kind, Card[]> } | null = null;
 export function invalidateCards(): void { cardCache = null; }
 
 /**
@@ -109,7 +171,7 @@ export function refreshFicheCards(): void {
     const keys = takeEnrichedKeys();
     if (!keys.size) return;
     for (const kind of ['movie', 'series'] as Kind[]) {
-      const cards = cardCache.cards.get(kind);
+      const cards = cardCache.raw.get(kind);
       if (!cards) continue;
       let changed = false;
       const next = cards.slice();
@@ -118,7 +180,8 @@ export function refreshFicheCards(): void {
         const item = cat.byKey.get(next[i].key);
         if (item) { next[i] = toCard(item); changed = true; }
       }
-      if (changed) cardCache.cards.set(kind, next);   // nouveau tableau : les pages d'onglet en cache sont recalculées
+      // Nouveau tableau : les pages d'onglet en cache sont recalculées (regroupement compris).
+      if (changed) { cardCache.raw.set(kind, next); cardCache.cards.set(kind, regroup(next)); }
     }
   }, 60000);
 }
@@ -130,15 +193,28 @@ export function warmCards(): void {
 
 export function cardsOf(kind: Kind): Card[] {
   const cat = getCatalog();
-  if (!cardCache || cardCache.catalog !== cat) cardCache = { catalog: cat, cards: new Map() };
+  if (!cardCache || cardCache.catalog !== cat) cardCache = { catalog: cat, cards: new Map(), raw: new Map() };
   let cards = cardCache.cards.get(kind);
   if (!cards) {
     const t0 = Date.now();
-    cards = cat.items.filter((i) => i.kind === kind).map(toCard);
+    const raw = cat.items.filter((i) => i.kind === kind).map(toCard);
+    cardCache.raw.set(kind, raw);
+    cards = regroup(raw);
     cardCache.cards.set(kind, cards);
     log.info(`Cartes ${kind} : ${cards.length} en ${Date.now() - t0} ms`);
   }
   return cards;
+}
+
+// Regroupement par onglet : les groupes de l'autre onglet (films / séries) sont conservés.
+const groupsByKind = new Map<Kind, Map<string, string[]>>();
+function regroup(raw: Card[]): Card[] {
+  if (!raw.length || raw[0].kind === 'live') return raw;
+  const kind = raw[0].kind;
+  groups = groupsByKind.get(kind) ?? new Map();
+  const out = groupCards(raw);
+  groupsByKind.set(kind, groups);
+  return out;
 }
 
 export type SortKey = 'title' | 'year' | 'rating';
@@ -251,7 +327,7 @@ export function searchView(q: string, limit = 60) {
   const score = (t: string) => { const n = normalizeName(t); return n === nq ? 0 : n.startsWith(nq) ? 1 : 2; };
   const out: Record<string, Card[]> = { live: [], movie: [], series: [] };
   for (const kind of ['live', 'movie', 'series'] as Kind[]) {
-    out[kind] = cardsOf(kind).filter((c) => normalizeName(c.title).includes(nq))
+    out[kind] = cardsOf(kind).filter((c) => normalizeName(c.title).includes(nq) || c.aka?.some((t) => normalizeName(t).includes(nq)))
       .sort((a, b) => score(a.title) - score(b.title) || QUALITY_RANK[b.quality] - QUALITY_RANK[a.quality] || a.title.localeCompare(b.title, 'fr'))
       .slice(0, limit);
   }

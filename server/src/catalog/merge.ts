@@ -42,12 +42,18 @@ export interface Item {
 
 export interface SourceInfo { id: number; name: string; type: SourceType }
 
-/** Classement des flux : NAS d'abord, puis qualité, puis flux testé OK. Les flux morts sont écartés. */
+/** Version française (« |FR| Léon (4K) », « FR: … », « … VF », « … (VFF) », « FRENCH »). */
+export function isFrench(name: string): boolean {
+  return /(^|[\s|[(:-])(FR|VF|VFF|VFQ|VOSTFR|FRENCH|TRUEFRENCH)([\s|\]):-]|$)/i.test(name);
+}
+
+/** Classement des flux : NAS d'abord, puis version française, puis qualité, puis flux testé OK. Les flux morts sont écartés. */
 export function rankStreams(streams: StreamInfo[]): StreamInfo[] {
   return streams
     .filter((s) => s.status !== 'dead')
     .sort((a, b) =>
       Number(b.nas) - Number(a.nas) ||
+      Number(isFrench(b.name)) - Number(isFrench(a.name)) ||
       QUALITY_RANK[b.quality] - QUALITY_RANK[a.quality] ||
       Number(b.status === 'ok') - Number(a.status === 'ok') ||
       a.id - b.id);

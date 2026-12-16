@@ -12,7 +12,7 @@ import { scanLibrary, needsTranscode, getUserData, streamPath, savePosition, set
 import { filmAacUrl, handleProxy, handleRemux, hasFfmpeg, proxyUrl, remuxUrl } from './proxy.ts';
 import * as svc from './services.ts';
 import { activerEmulateur, arreterEmulateur, etatEmulateur, initEmulateur, MagStoppedError, priseReglages, setPriseReglages, emulateurActif, signalerLecture } from './emulateur.ts';
-import { tabView, categoryView, searchView, invalidateCards, refreshFicheCards, warmCards, type SortKey } from './views.ts';
+import { tabView, categoryView, searchView, invalidateCards, refreshFicheCards, warmCards, groupRep, type SortKey } from './views.ts';
 import { itemDetail } from './detail.ts';
 import { search as tmdbSearch, setEnrichmentListener, enrichmentPending, tmdbEnabled } from './tmdb.ts';
 
@@ -271,7 +271,8 @@ route('GET', '/api/item', ({ query }) => itemDetail(itemOr404(query.get('key')))
 route('POST', '/api/item/stream', async ({ body }) => {
   const b = await body();
   const item = itemOr404(b.key);
-  const choiceKey = b.season != null ? `${item.key}#${b.season}x${b.episode}` : item.key;
+  const key = groupRep(item.key);   // titre regroupé : le choix vaut pour toutes ses versions
+  const choiceKey = b.season != null ? `${key}#${b.season}x${b.episode}` : key;
   if (b.entryId == null) db.setStreamChoice(choiceKey, null);
   else {
     const e = svc.entryById(Number(b.entryId));
