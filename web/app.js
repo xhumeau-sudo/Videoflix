@@ -94,7 +94,6 @@ const saveTabCache = (url, data) => { try { localStorage.setItem(`vfx:${url}`, J
 // La liste n'apparaît qu'une fois tous les choix faits.
 const STEPS = { live: ['continent', 'country', 'category', 'quality'], movie: ['category', 'quality'], series: ['category', 'quality'] };
 const STEP_LABELS = { continent: 'Continent', country: 'Pays', category: 'Rubrique', quality: 'Qualité' };
-const STEP_HINTS = { continent: 'Choisis un continent.', country: 'Choisis un pays.', category: 'Choisis une rubrique.', quality: 'Choisis une qualité.' };
 const PAGE = 200;
 function restoreChoices(kind, query) {
   if (STEPS[kind].some((k) => query.has(k))) return;
@@ -156,7 +155,7 @@ async function renderSteps(kind, query) {
     view.innerHTML = `<div class="page-head"><h1>${KIND_LABEL[kind]}</h1>${where ? `<span class="muted">${esc(where)}</span>` : ''}
         ${data.enriching ? `<span class="muted small">Fiches en cours de récupération (${data.enriching} restantes)…</span>` : ''}</div>
       ${bars}
-      ${missing ? `<p class="empty">${missing === 'category' && kind !== 'live' ? 'Choisis une catégorie.' : STEP_HINTS[missing]}</p>`
+      ${missing ? '' // pas de phrase « Choisis un pays… » : les listes déroulantes suffisent (demande de Xavier, 16/12)
         : `<div class="row-head"><h2>${total} ${total > 1 ? noun[1] : noun[0]}</h2>${sortSel}</div>
            <div class="grid ${kind === 'live' ? 'live' : ''}">${items.map(card).join('') || `<p class="empty">Aucun ${noun[0]}.</p>`}</div>${more}`}`;
     view.dataset.tab = KIND_TAB[kind];
