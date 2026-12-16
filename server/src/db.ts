@@ -88,20 +88,38 @@ export function markRefreshed(id: number, error: string | null): void {
 
 // ---------- Entrées ----------
 /** Remplace les entrées d'une source en conservant l'état des flux déjà testés. */
+// Remplace les entrées d'une source en gardant l'identifiant (et l'état testé) de chaque flux
+// déjà connu, repéré par son adresse : une page ouverte pendant un rafraîchissement reste lisible.
 export function replaceEntries(sourceId: number, entries: (RawEntry & { kind: Kind; quality: Quality })[]): void {
-  const previous = new Map<string, { status: string; checked_at: string | null; quality: string }>();
-  for (const r of db.prepare('SELECT url, status, checked_at, quality FROM entries WHERE source_id = ?').all(sourceId) as any[]) previous.set(r.url, r);
-  const ins = db.prepare(`INSERT INTO entries(source_id, kind, name, url, tvg_id, grp, logo, quality, year, series_name, season, episode, episode_title, extra, status, checked_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const previous = new Map<string, { id: number; quality: string }>();
+  const stale: number[] = [];
+  for (const r of db.prepare('SELECT id, url, quality FROM entries WHERE source_id = ?').all(sourceId) as any[]) {
+    if (previous.has(r.url)) stale.push(r.id);
+    else previous.set(r.url, { id: r.id, quality: r.quality });
+  }
+  const upd = db.prepare(`UPDATE entries SET kind = ?, name = ?, tvg_id = ?, grp = ?, logo = ?, quality = ?, year = ?, series_name = ?,
+    season = ?, episode = ?, episode_title = ?, extra = ? WHERE id = ?`);
+  const ins = db.prepare(`INSERT INTO entries(source_id, kind, name, url, tvg_id, grp, logo, quality, year, series_name, season, episode, episode_title, extra)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const del = db.prepare('DELETE FROM entries WHERE id = ?');
+  const seen = new Set<string>();
   db.exec('BEGIN');
   try {
-    db.prepare('DELETE FROM entries WHERE source_id = ?').run(sourceId);
     for (const e of entries) {
+      if (seen.has(e.url)) continue;
+      seen.add(e.url);
       const p = previous.get(e.url);
-      ins.run(sourceId, e.kind, e.name, e.url, e.tvgId ?? null, e.group ?? null, e.logo ?? null,
-        e.quality || p?.quality || '', e.year ?? null, e.seriesName ?? null, e.season ?? null, e.episode ?? null,
-        e.episodeTitle ?? null, e.extra ? JSON.stringify(e.extra) : null, p?.status ?? 'unknown', p?.checked_at ?? null);
+      const extra = e.extra ? JSON.stringify(e.extra) : null;
+      if (p) {
+        upd.run(e.kind, e.name, e.tvgId ?? null, e.group ?? null, e.logo ?? null, e.quality || p.quality || '', e.year ?? null,
+          e.seriesName ?? null, e.season ?? null, e.episode ?? null, e.episodeTitle ?? null, extra, p.id);
+      } else {
+        ins.run(sourceId, e.kind, e.name, e.url, e.tvgId ?? null, e.group ?? null, e.logo ?? null, e.quality || '', e.year ?? null,
+          e.seriesName ?? null, e.season ?? null, e.episode ?? null, e.episodeTitle ?? null, extra);
+      }
     }
+    for (const [url, p] of previous) if (!seen.has(url)) del.run(p.id);
+    for (const id of stale) del.run(id);
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
