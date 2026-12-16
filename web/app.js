@@ -833,3 +833,15 @@ magBtn?.addEventListener('click', async () => {
 });
 refreshMagBtn();
 setInterval(refreshMagBtn, 15000);
+
+// Nouvelle version installée sur le NAS : la page se recharge seule (plus besoin de Ctrl+F5), hors lecture en cours.
+let versionChargee = null;
+async function verifierVersion() {
+  try {
+    const { version } = await api('/api/settings', { background: true });
+    if (versionChargee === null) versionChargee = version;
+    else if (version && version !== versionChargee && document.getElementById('player')?.hidden !== false) location.reload();
+  } catch { /* serveur en cours de redémarrage */ }
+}
+verifierVersion();
+setInterval(verifierVersion, 60000);
