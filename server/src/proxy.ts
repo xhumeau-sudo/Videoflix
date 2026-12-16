@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
+import { spawn, spawnSync } from 'node:child_process';
 import { getSetting, setSetting } from './db.ts';
 import { fetchWithTimeout } from './http.ts';
 import { log } from './log.ts';
@@ -57,6 +58,20 @@ export function proxyUrl(target: string, headerSet?: string): string {
     if (/\.[a-z0-9]{2,5}$/i.test(last)) name = last.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-60);
   } catch { /* ignore */ }
   return `/api/proxy/${token}/${name}`;
+}
+
+/** Même adresse que proxyUrl, mais le son est converti en AAC par ffmpeg (image copiée telle quelle). */
+export function remuxUrl(target: string, headerSet?: string): string {
+  return proxyUrl(target, headerSet).replace('/api/proxy/', '/api/remux/');
+}
+
+let ffmpegOk: boolean | null = null;
+/** ffmpeg est-il installé (image Docker) ? Vérifié une seule fois. */
+export function hasFfmpeg(): boolean {
+  if (ffmpegOk === null) {
+    try { ffmpegOk = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore', timeout: 5000 }).status === 0; } catch { ffmpegOk = false; }
+  }
+  return ffmpegOk;
 }
 
 export function decodeProxyToken(token: string): { u: string; h?: string } | null {
@@ -122,4 +137,49 @@ export async function handleProxy(req: IncomingMessage, res: ServerResponse, tok
   const stream = Readable.fromWeb(upstream.body as any);
   stream.on('error', () => res.destroy());
   stream.pipe(res);
+}
+
+/**
+ * Direct MPEG-TS dont le son (souvent E-AC-3 / AC-3 sur les chaînes FHD et 4K) n'est pas lisible
+ * par les navigateurs : ffmpeg copie l'image et convertit le son en AAC stéréo, sans réencoder la vidéo.
+ */
+export async function handleRemux(req: IncomingMessage, res: ServerResponse, token: string): Promise<void> {
+  const decoded = decodeProxyToken(token);
+  if (!decoded) { res.writeHead(403).end('Adresse inconnue'); return; }
+  const headers: Record<string, string> = { 'User-Agent': 'Mozilla/5.0 (Videoflix)', Accept: '*/*', 'Accept-Encoding': 'identity' };
+  if (decoded.h) Object.assign(headers, headerProviders.get(decoded.h)?.() ?? {});
+  const ctrl = new AbortController();
+  let upstream: Response;
+  try {
+    upstream = await fetchWithTimeout(decoded.u, { headers, signal: ctrl.signal, timeoutMs: 30000 });
+  } catch (err) {
+    if (!res.headersSent) res.writeHead(502).end('Flux injoignable');
+    log.warn('Relais : flux injoignable', decoded.u, String(err));
+    return;
+  }
+  if (!upstream.ok || !upstream.body) {
+    res.writeHead(upstream.status || 502).end('Flux refusé par le serveur');
+    ctrl.abort();
+    return;
+  }
+  const ff = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-fflags', '+genpts+discardcorrupt',
+    '-i', 'pipe:0', '-map', '0:v:0?', '-map', '0:a:0?', '-c:v', 'copy', '-c:a', 'aac', '-ac', '2', '-b:a', '160k',
+    '-f', 'mpegts', 'pipe:1'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    ctrl.abort();
+    ff.kill('SIGKILL');
+  };
+  req.on('close', stop);
+  ff.on('error', (err) => { log.warn('ffmpeg indisponible', String(err)); if (!res.headersSent) res.writeHead(500).end('Conversion impossible'); stop(); });
+  ff.stderr.on('data', (d) => log.warn('ffmpeg :', String(d).trim().slice(0, 300)));
+  ff.on('close', () => { stop(); res.end(); });
+  const input = Readable.fromWeb(upstream.body as any);
+  input.on('error', () => ff.stdin.destroy());
+  ff.stdin.on('error', () => { /* ffmpeg arrêté */ });
+  input.pipe(ff.stdin);
+  res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Cache-Control': 'no-cache' });
+  ff.stdout.pipe(res);
 }

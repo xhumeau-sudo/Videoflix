@@ -3,7 +3,7 @@ FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production VIDEOFLIX_DATA=/data PORT=8100
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN apk add --no-cache ffmpeg && npm ci --omit=dev && npm cache clean --force
 COPY server/src ./server/src
 COPY web ./web
 RUN mkdir -p /data && chown node:node /data

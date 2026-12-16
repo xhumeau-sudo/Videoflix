@@ -3,10 +3,11 @@ import { api, toast } from './api.js';
 // Lecteur unique : HLS (hls.js), MPEG-TS (mpegts.js) ou fichier direct.
 const el = () => document.getElementById('player');
 const video = () => document.getElementById('video');
-let hls = null, ts = null, progressTimer = null, current = null;
+let hls = null, ts = null, progressTimer = null, imageTimer = null, current = null;
 
 function cleanup() {
   clearInterval(progressTimer);
+  clearTimeout(imageTimer);
   if (hls) { hls.destroy(); hls = null; }
   if (ts) { try { ts.destroy(); } catch {} ts = null; }
   const v = video();
@@ -81,13 +82,21 @@ export async function play(entryId, title) {
   let type = info.type;
   if (type === 'auto') type = await detectType(info.url);
   const FORMAT = { hls: 'HLS (m3u8)', ts: 'MPEG-TS', file: 'Fichier vidéo' };
-  document.getElementById('player-origin').textContent = [info.source, FORMAT[type] || type, info.origin].filter(Boolean).join(' · ');
+  document.getElementById('player-origin').textContent = [info.source, (FORMAT[type] || type) + (info.audioAac ? ' (son converti en AAC)' : ''), info.origin].filter(Boolean).join(' · ');
   const v = video();
   let started = false;
   if (type === 'hls') started = playHls(info.url);
   else if (type === 'ts') started = playTs(info.url);
   if (!started) v.src = info.url;
   v.onerror = () => showError('Lecture impossible dans ce navigateur. Essayez un autre flux depuis la fiche.');
+  // Direct sans image au bout de 15 s : la chaîne n'envoie rien d'exploitable (souvent côté fournisseur).
+  if (type !== 'file') {
+    imageTimer = setTimeout(() => {
+      if (current?.entryId === entryId && !v.videoWidth) {
+        showError('Cette chaîne n\'envoie pas d\'image pour le moment (souci chez le fournisseur). Essayez une autre version depuis la fiche.');
+      }
+    }, 15000);
+  }
 
   if (info.jellyfin) {
     if (info.resumeSec > 30) {

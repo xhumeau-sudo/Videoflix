@@ -8,7 +8,7 @@ import { log, mask } from './log.ts';
 import { suggestions } from './sources/suggested.ts';
 import { proposeMac, isValidMac, MAG_MODELS, MacRefusedError, MAC_REFUSED, lastLinkFailure } from './sources/mag.ts';
 import { scanLibrary, needsTranscode, getUserData, streamPath, savePosition, setPlayed, jfFetch, resolveUserId, type JellyfinConfig } from './sources/jellyfin.ts';
-import { handleProxy, proxyUrl } from './proxy.ts';
+import { handleProxy, handleRemux, hasFfmpeg, proxyUrl, remuxUrl } from './proxy.ts';
 import * as svc from './services.ts';
 import { tabView, categoryView, searchView, invalidateCards, type SortKey } from './views.ts';
 import { itemDetail } from './detail.ts';
@@ -302,15 +302,22 @@ route('GET', '/api/play/:entryId', async ({ params }) => {
     try {
       const link = await svc.magClient(src).createLink(e.extra as any);
       // Le lien réel s'affiche dans le lecteur (jamais dans les journaux, où il reste masqué).
-      return { url: proxyUrl(link, `mag:${src.id}`), type: streamType(link) === 'hls' ? 'hls' : streamType(link) === 'file' ? 'file' : 'ts', title: e.name, origin: link, source: src.name };
+      const type = streamType(link) === 'hls' ? 'hls' : streamType(link) === 'file' ? 'file' : 'ts';
+      const aac = type === 'ts' && audioToAac();
+      return { url: aac ? remuxUrl(link, `mag:${src.id}`) : proxyUrl(link, `mag:${src.id}`), type, audioAac: aac, title: e.name, origin: link, source: src.name };
     } catch (err) {
       if (err instanceof MacRefusedError) throw new HttpError(403, err.message);
       throw new HttpError(502, `Lecture impossible : ${(err as Error).message}`);
     }
   }
 
-  return { url: useProxy ? proxyUrl(e.url) : e.url, type: streamType(e.url), title: e.name, origin: e.url, source: src.name };
+  const type = streamType(e.url);
+  const aac = type === 'ts' && audioToAac();
+  return { url: aac ? remuxUrl(e.url) : useProxy ? proxyUrl(e.url) : e.url, type, audioAac: aac, title: e.name, origin: e.url, source: src.name };
 });
+
+// Son des directs MPEG-TS converti en AAC (lisible partout) quand ffmpeg est présent.
+function audioToAac(): boolean { return db.getSetting('audioToAac', true) && hasFfmpeg(); }
 
 // Reprise et épisodes vus, synchronisés avec Jellyfin.
 route('POST', '/api/jellyfin/progress', async ({ body }) => {
@@ -391,6 +398,7 @@ route('PUT', '/api/settings', async ({ body }) => {
   if (b.autoRefreshHours !== undefined) db.setSetting('autoRefreshHours', Math.max(0, Number(b.autoRefreshHours) || 0));
   if (b.testAfterRefresh !== undefined) db.setSetting('testAfterRefresh', !!b.testAfterRefresh);
   if (b.useProxy !== undefined) db.setSetting('useProxy', !!b.useProxy);
+  if (b.audioToAac !== undefined) db.setSetting('audioToAac', !!b.audioToAac);
   return publicSettings();
 });
 
@@ -429,6 +437,11 @@ export const server = createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/proxy/')) {
       const token = url.pathname.split('/')[3] || '';
       await handleProxy(req, res, token);
+      return;
+    }
+    if (url.pathname.startsWith('/api/remux/')) {
+      const token = url.pathname.split('/')[3] || '';
+      await handleRemux(req, res, token);
       return;
     }
     if (url.pathname.startsWith('/api/')) {

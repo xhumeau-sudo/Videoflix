@@ -1,7 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.ts';
-import { proxyUrl, decodeProxyToken, rewritePlaylist } from '../src/proxy.ts';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { proxyUrl, decodeProxyToken, rewritePlaylist, remuxUrl, handleRemux, hasFfmpeg } from '../src/proxy.ts';
 
 openDb(':memory:');
 
@@ -21,4 +27,25 @@ test('playlist HLS réécrite (segments, sous-playlists, clés)', () => {
   const seg = decodeProxyToken(lines[3].split('/')[3]);
   assert.equal(seg!.u, 'http://cdn/live/seg1.ts');
   assert.equal(decodeProxyToken(lines[4].split('/')[3])!.u, 'http://other/seg2.ts');
+});
+
+test('direct MPEG-TS au son E-AC-3 : image copiée, son converti en AAC', { skip: !hasFfmpeg() && 'ffmpeg absent' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vfx-ts-'));
+  const src = join(dir, 'in.ts');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440',
+    '-t', '3', '-c:v', 'libx264', '-g', '25', '-c:a', 'eac3', '-f', 'mpegts', src]);
+  const upstream: Server = createServer((_req, res) => { res.writeHead(200, { 'Content-Type': 'video/mp2t' }); res.end(readFileSync(src)); });
+  const app: Server = createServer((req, res) => { void handleRemux(req, res, req.url!.split('/')[3]); });
+  const listen = async (s: Server) => { await new Promise<void>((r) => s.listen(0, '127.0.0.1', r)); return `http://127.0.0.1:${(s.address() as AddressInfo).port}`; };
+  const up = await listen(upstream), base = await listen(app);
+  try {
+    const r = await fetch(base + remuxUrl(`${up}/live/chaine`));
+    assert.equal(r.status, 200);
+    const out = join(dir, 'out.ts');
+    (await import('node:fs')).writeFileSync(out, Buffer.from(await r.arrayBuffer()));
+    const codecs = [...new Set(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', out]).toString().trim().split(/\s+/))].sort();
+    assert.deepEqual(codecs, ['aac', 'h264']);
+  } finally {
+    upstream.close(); app.close();
+  }
 });
