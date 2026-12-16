@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { Worker } from 'node:worker_threads';
 import * as db from './db.ts';
 import type { Entry, Kind, Quality, RawEntry, Source } from './types.ts';
 import { parseM3U } from './sources/m3u.ts';
@@ -138,7 +139,7 @@ async function doRefresh(id: number): Promise<Source> {
     throw new Error(msg);
   } finally {
     // Rien n'a changé : le catalogue en mémoire reste bon. Le reconstruire figeait le NAS 15 à 20 s à chaque mise à jour.
-    if (!rien) invalidateCatalog();
+    if (!rien) invalidateCatalog({ background: true });
   }
   return db.getSource(id)!;
 }
@@ -210,17 +211,42 @@ export function setOnCatalogRebuilt(fn: () => void): void { onRebuilt = fn; }
  * (rechargement d'une source en cours), l'ancien reste servi le temps de préparer le nouveau.
  */
 export function invalidateCatalog(opts: { background?: boolean } = {}): void {
-  if (!opts.background) { catalog = null; return; }
-  // Tâche de fond : au plus une reconstruction toutes les 2 minutes, l'ancien catalogue reste servi.
+  if (!opts.background || !catalog) { catalog = null; return; }
+  // Tâche de fond : l'ancien catalogue reste servi pendant que le nouveau se prépare dans un fil à part.
   if (rebuildTimer) return;
-  rebuildTimer = setTimeout(() => {
-    rebuildTimer = null;
-    try {
-      catalog = null;
-      getCatalog();
-      onRebuilt?.();
-    } catch (err) { log.warn('Catalogue :', String(err)); }
-  }, 120000);
+  rebuildTimer = setTimeout(() => { rebuildTimer = null; rebuildInWorker(); }, 3000);
+}
+
+let workerRunning = false;
+let workerAgain = false;
+const waiters: (() => void)[] = [];
+/** Attend la fin de la reconstruction en cours (rafraîchissement manuel : la réponse montre déjà le nouveau contenu). */
+export function catalogReady(): Promise<void> {
+  if (!rebuildTimer && !workerRunning) return Promise.resolve();
+  if (rebuildTimer) { clearTimeout(rebuildTimer); rebuildTimer = null; rebuildInWorker(); }
+  return new Promise((r) => waiters.push(r));
+}
+function wakeWaiters(): void { if (!workerRunning && !rebuildTimer) for (const r of waiters.splice(0)) r(); }
+function rebuildInWorker(): void {
+  if (db.dbFile === ':memory:') {   // tests : base en mémoire, pas de fil possible
+    catalog = null; getCatalog(); onRebuilt?.(); wakeWaiters(); return;
+  }
+  if (workerRunning) { workerAgain = true; return; }
+  workerRunning = true;
+  const t0 = Date.now();
+  const w = new Worker(new URL('./catalog-worker.ts', import.meta.url), { workerData: { file: db.dbFile } });
+  const done = () => {
+    workerRunning = false;
+    if (workerAgain) { workerAgain = false; rebuildInWorker(); } else wakeWaiters();
+  };
+  w.once('message', (m: { items: Item[]; entries: number; readMs: number; buildMs: number }) => {
+    const t1 = Date.now();
+    catalog = { items: m.items, byKey: new Map(m.items.map((i) => [i.key, i])) };
+    log.info(`Catalogue (fil à part) : ${m.entries} entrées lues en ${m.readMs} ms, ${m.items.length} titres en ${m.buildMs} ms, reçu en ${Date.now() - t1} ms, total ${Date.now() - t0} ms`);
+    try { onRebuilt?.(); } catch (err) { log.warn('Cartes :', String(err)); }
+  });
+  w.once('error', (err) => { log.warn('Catalogue (fil à part) :', String(err)); catalog = null; done(); });
+  w.once('exit', () => { if (workerRunning) done(); });
 }
 
 export function getCatalog(): { items: Item[]; byKey: Map<string, Item> } {

@@ -123,6 +123,7 @@ route('POST', '/api/sources/upload', async ({ req, query }) => {
   writeFileSync(path, buf);
   db.updateSource(src.id, { config: { path, file, checkStreams: query.get('checkStreams') === '1' } });
   await svc.refreshSource(src.id).catch(() => {});
+  await svc.catalogReady();
   return publicSource(db.getSource(src.id)!);
 });
 
@@ -168,6 +169,7 @@ route('POST', '/api/sources/:id/refresh', async ({ params }) => {
   } catch (err) {
     throw new HttpError(502, (err as Error).message);
   }
+  await svc.catalogReady();   // préparé à part : le serveur reste disponible, et la réponse montre déjà le résultat
   // Source « Vérifier les flux » : la vérification est déjà partie avec le rafraîchissement.
   if (db.getSetting('testAfterRefresh', true) && !db.getSource(id)?.config.checkStreams) void svc.testStreams({ sourceId: id });
   return publicSource(db.getSource(id)!);

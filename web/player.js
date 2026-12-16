@@ -79,7 +79,16 @@ function playHls(url) {
   const v = video();
   if (window.Hls && Hls.isSupported()) {
     hls = new Hls({ enableWorker: true, lowLatencyMode: false, liveSyncDuration: BUFFER_SEC + 4, maxBufferLength: 30 });
-    hls.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal) streamError(); });
+    // Reprise automatique (coupure du fournisseur ou NAS occupé quelques secondes) : on relance le chargement
+    // au lieu d'abandonner ; message seulement après 6 essais ratés de suite.
+    let retries = 0;
+    hls.on(Hls.Events.FRAG_LOADED, () => { retries = 0; });
+    hls.on(Hls.Events.ERROR, (_e, d) => {
+      if (!d.fatal) return;
+      if (++retries > 6) { streamError(); return; }
+      if (d.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+      else setTimeout(() => { if (hls) hls.startLoad(); }, Math.min(1000 * retries, 5000));
+    });
     hls.loadSource(url);
     hls.attachMedia(v);
   } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
@@ -88,11 +97,24 @@ function playHls(url) {
   return true;
 }
 
-function playTs(url) {
+function playTs(url, retries = 0) {
   if (!window.mpegts || !mpegts.isSupported()) return false;
   // Pas de rattrapage du direct : on garde la mémoire tampon pour absorber les à-coups du fournisseur.
+  const entryId = current?.entryId;
   ts = mpegts.createPlayer({ type: 'mpegts', isLive: true, url }, { enableStashBuffer: true, liveBufferLatencyChasing: false, lazyLoad: false });
-  ts.on(mpegts.Events.ERROR, () => streamError());
+  const started = Date.now();
+  ts.on(mpegts.Events.ERROR, () => {
+    // Reprise automatique : le direct est relancé (6 essais ; le compteur repart après une minute de lecture).
+    const n = Date.now() - started > 60000 ? 0 : retries;
+    if (n >= 6 || current?.entryId !== entryId) { streamError(); return; }
+    setTimeout(() => {
+      if (current?.entryId !== entryId) return;
+      try { ts.destroy(); } catch {}
+      ts = null;
+      playTs(url, n + 1);
+      video().play().catch(() => {});
+    }, Math.min(1000 * (n + 1), 5000));
+  });
   ts.attachMediaElement(video());
   ts.load();
   return true;

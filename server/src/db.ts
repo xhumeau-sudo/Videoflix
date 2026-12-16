@@ -4,9 +4,18 @@ import { dirname } from 'node:path';
 import type { Entry, Kind, RawEntry, Source, SourceType, StreamStatus, Quality } from './types.ts';
 
 let db: DatabaseSync;
+/** Fichier de la base (le catalogue est reconstruit à part, dans un fil d'exécution qui la lit de son côté). */
+export let dbFile = ':memory:';
+
+/** Ouverture en lecture seule, sans migration (fil de reconstruction du catalogue). */
+export function openDbReadOnly(file: string): void {
+  db = new DatabaseSync(file, { readOnly: true });
+  stmts.clear();
+}
 
 export function openDb(file: string): DatabaseSync {
   if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
+  dbFile = file;
   db = new DatabaseSync(file);
   stmts.clear();
   db.exec(`
