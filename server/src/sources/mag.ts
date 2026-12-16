@@ -184,8 +184,12 @@ export class MagClient {
     return out;
   }
 
-  /** Catalogue : chaînes (TV en direct), VOD (films) et séries. */
-  async fetchCatalog(opts: { vod?: boolean; series?: boolean } = {}): Promise<RawEntry[]> {
+  /**
+   * Catalogue : chaînes (TV en direct), VOD (films) et séries.
+   * onProgress reçoit la liste partielle au fil de l'eau (après les chaînes, puis après
+   * chaque catégorie), pour que l'appli affiche le contenu sans attendre la fin.
+   */
+  async fetchCatalog(opts: { vod?: boolean; series?: boolean; onProgress?: (entries: RawEntry[]) => void } = {}): Promise<RawEntry[]> {
     await this.ensureToken();
     const entries: RawEntry[] = [];
 
@@ -200,6 +204,7 @@ export class MagClient {
         extra: { cmd: ch.cmd, type: 'itv' },
       });
     }
+    opts.onProgress?.(entries);
 
     if (opts.vod !== false) {
       const cats: any = await this.call({ type: 'vod', action: 'get_categories' }).catch(() => []);
@@ -207,6 +212,7 @@ export class MagClient {
         if (String(c.id) === '*') continue;
         const items = await this.paged({ type: 'vod', action: 'get_ordered_list', category: c.id, sortby: 'added', genre: '*' }).catch((e) => { log.warn('MAG VOD', c.title, String(e)); return []; });
         for (const v of items) entries.push(...vodToEntries(v, String(c.title)));
+        opts.onProgress?.(entries);
       }
     }
 
@@ -229,6 +235,7 @@ export class MagClient {
             }
           }
         }
+        opts.onProgress?.(entries);
       }
     }
     return entries;

@@ -113,3 +113,15 @@ test('portail : catégories VOD inattendues sans perdre la TV en direct', async 
     assert.equal(entries.filter((e) => e.kind === 'live').length, 1);
   } finally { server.close(); }
 });
+
+test('portail : chaînes transmises avant la fin du catalogue', async () => {
+  const { server } = fakePortal();
+  const base = await listen(server);
+  try {
+    const c = new MagClient({ portal: `${base}/stalker_portal/c/`, mac: GOOD_MAC, model: 'MAG351' as any });
+    const steps: number[] = [];
+    await c.fetchCatalog({ onProgress: (e) => steps.push(e.length) });
+    assert.equal(steps[0], 1, 'la chaîne arrive en premier, seule');
+    assert.ok(steps.at(-1)! > 1);
+  } finally { server.close(); }
+});

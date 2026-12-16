@@ -99,7 +99,18 @@ async function doRefresh(id: number): Promise<Source> {
         raw = r.entries;
         break;
       }
-      case 'mag': raw = await magClient(src).fetchCatalog({ vod: c.vod !== false, series: c.series !== false }); break;
+      case 'mag': {
+        // Les chaînes s'affichent dès qu'elles sont reçues, puis films et séries au fil de l'eau.
+        let last = 0;
+        const onProgress = (partial: RawEntry[]) => {
+          if (Date.now() - last < 5000) return;
+          last = Date.now();
+          db.replaceEntries(id, finalize(partial, {}));
+          invalidateCatalog();
+        };
+        raw = await magClient(src).fetchCatalog({ vod: c.vod !== false, series: c.series !== false, onProgress });
+        break;
+      }
     }
     db.replaceEntries(id, finalize(raw, { liveOnly: !!c.liveOnly, frenchOnly: !!c.frenchOnly }));
     db.markRefreshed(id, null);
