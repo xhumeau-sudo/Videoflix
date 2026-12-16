@@ -65,3 +65,26 @@ test('version française reconnue dans le nom du flux', () => {
   for (const n of ['|FR| Léon (4K)', 'FR: TF1', 'Léon VF', 'Léon (VFF)', 'Léon FRENCH 1080p']) assert.ok(isFrench(n), n);
   for (const n of ['|IT| Léon', 'Free Guy', 'Fred et Jamy', 'Frontière']) assert.ok(!isFrench(n), n);
 });
+
+test('favoris : catégorie « Favoris » en tête, enregistrés sur le serveur, valables pour la carte regroupée', async () => {
+  const { setFavori, tabView: tv, cardsOf } = await import('../src/views.ts');
+  const apo = searchView('apocalypse').results.movie[0];
+  const membre = [...getCatalog().byKey.values()].find((i) => /Apocalisse/.test(i.title))!;
+  setFavori(membre.key, true);   // ajouté depuis une version regroupée : vaut pour la carte
+  const t = tv('movie', {});
+  assert.equal(t.steps.categories[0].name, 'Favoris', 'Favoris en tête de liste');
+  assert.equal(t.steps.categories[0].count, 1);
+  const favs = tv('movie', { category: 'Favoris' }).rows[0].items;
+  assert.deepEqual(favs.map((c: any) => c.key), [apo.key]);
+  assert.equal(favs[0].fav, true);
+  const d: any = await itemDetail(getCatalog().byKey.get(apo.key)!);
+  assert.equal(d.favori, true);
+  setFavori(apo.key, false);
+  assert.ok(!tv('movie', {}).steps.categories.some((c: any) => c.name === 'Favoris'), 'retiré');
+  assert.ok(!cardsOf('movie').some((c) => c.fav));
+});
+
+test('listes de choix par ordre alphabétique, fourre-tout à la fin', async () => {
+  const { alpha } = await import('../src/views.ts');
+  assert.deepEqual(alpha(['Thriller', 'Nouveautés', 'Autres', 'Action', 'Émissions', 'Comédie']), ['Action', 'Comédie', 'Émissions', 'Nouveautés', 'Thriller', 'Autres']);
+});

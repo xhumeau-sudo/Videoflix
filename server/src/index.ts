@@ -12,7 +12,7 @@ import { scanLibrary, needsTranscode, getUserData, streamPath, savePosition, set
 import { filmAacUrl, handleProxy, handleRemux, hasFfmpeg, proxyUrl, remuxUrl } from './proxy.ts';
 import * as svc from './services.ts';
 import { activerEmulateur, arreterEmulateur, etatEmulateur, initEmulateur, MagStoppedError, priseReglages, setPriseReglages, emulateurActif, signalerLecture } from './emulateur.ts';
-import { tabView, categoryView, searchView, invalidateCards, refreshFicheCards, warmCards, groupRep, type SortKey } from './views.ts';
+import { tabView, categoryView, searchView, invalidateCards, refreshFicheCards, warmCards, groupRep, setFavori, type SortKey } from './views.ts';
 import { itemDetail } from './detail.ts';
 import { search as tmdbSearch, setEnrichmentListener, enrichmentPending, tmdbEnabled } from './tmdb.ts';
 
@@ -281,6 +281,13 @@ route('POST', '/api/item/stream', async ({ body }) => {
   }
   svc.invalidateCatalog();
   return { ok: true };
+});
+
+// Favoris : ajout / retrait depuis la fiche.
+route('POST', '/api/favoris', async ({ body }) => {
+  const b = await body();
+  const item = itemOr404(b.key);
+  return { key: item.key, favori: setFavori(item.key, !!b.favori) };
 });
 
 // Correction manuelle de la fiche TMDB.

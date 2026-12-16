@@ -55,6 +55,8 @@ main, main:focus, main:focus-visible { padding: 20px 24px 60px; outline: none; }
 .badges { position: absolute; top: 6px; left: 6px; right: 6px; display: flex; flex-wrap: wrap; gap: 4px; }
 .badge { font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 5px; background: rgba(0,0,0,.75); color: #fff; letter-spacing: .3px; }
 .badge.nas { background: var(--accent); color: #111; }
+.badge.fav { color: var(--accent); }
+.fav-btn.on { color: var(--accent); border-color: var(--accent); }
 .badge.dead { background: var(--danger); }
 .badge.ok { background: var(--ok); color: #111; }
 

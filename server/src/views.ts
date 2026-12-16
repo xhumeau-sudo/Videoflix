@@ -4,7 +4,7 @@ import { CATEGORY_ORDER, computeCategories, liveCategories, LIVE_DEFAULT } from 
 import { CONTINENTS, countriesOf } from './catalog/countries.ts';
 import { normalizeName, QUALITY_RANK, stripAccents } from './catalog/normalize.ts';
 import { enqueue, lookupCached, takeEnrichedKeys, type Meta } from './tmdb.ts';
-import { tmdbOverrideGet } from './db.ts';
+import { tmdbOverrideGet, getSetting, setSetting } from './db.ts';
 import { getCatalog } from './services.ts';
 import { log } from './log.ts';
 
@@ -24,6 +24,7 @@ export interface Card {
   countries?: string[];            // chaînes en direct
   continents?: string[];
   isNew?: boolean;
+  fav?: boolean;                   // dans les favoris (catégorie « Favoris »)
   tmdbId?: number;                 // films / séries : regroupement des versions (langues, qualités)
   aka?: string[];                  // autres titres regroupés sous cette carte (recherche)
 }
@@ -191,7 +192,39 @@ export function warmCards(): void {
   for (const kind of ['live', 'movie', 'series'] as Kind[]) cardsOf(kind);
 }
 
+// ---------------------------------------------------------------------------
+// Favoris (demande de Xavier, 16/12) : enregistrés sur le serveur (mêmes favoris sur le PC et le téléphone),
+// catégorie « Favoris » en tête de liste dans TV, Séries et Films.
+// ---------------------------------------------------------------------------
+export const FAVORIS = 'Favoris';
+let favVersion = 0;
+function favKeys(): Set<string> { return new Set(getSetting<string[]>('favoris', []) || []); }
+export function isFavori(key: string): boolean { return favKeys().has(groupRep(key)); }
+export function setFavori(key: string, on: boolean): boolean {
+  const k = groupRep(key);
+  const s = favKeys();
+  if (on) s.add(k); else s.delete(k);
+  setSetting('favoris', [...s]);
+  favVersion++;
+  return on;
+}
+const favView = new Map<Kind, { base: Card[]; version: number; out: Card[] }>();
+function withFavs(kind: Kind, base: Card[]): Card[] {
+  const v = favView.get(kind);
+  if (v && v.base === base && v.version === favVersion) return v.out;
+  const favs = favKeys();
+  // Un favori enregistré sur une version regroupée depuis compte pour la carte qui la représente.
+  const reps = new Set([...favs].map(groupRep));
+  const out = reps.size ? base.map((c) => (reps.has(c.key) ? { ...c, fav: true, categories: [FAVORIS, ...c.categories] } : c)) : base;
+  favView.set(kind, { base, version: favVersion, out });
+  return out;
+}
+
 export function cardsOf(kind: Kind): Card[] {
+  return withFavs(kind, baseCardsOf(kind));
+}
+
+function baseCardsOf(kind: Kind): Card[] {
   const cat = getCatalog();
   if (!cardCache || cardCache.catalog !== cat) cardCache = { catalog: cat, cards: new Map(), raw: new Map() };
   let cards = cardCache.cards.get(kind);
@@ -244,7 +277,9 @@ export function alpha(names: string[]): string[] {
   return [...names].sort((a, b) => Number(enDernier(a)) - Number(enDernier(b)) || collator.compare(a, b));
 }
 function orderCategories(names: string[], _kind: Kind): string[] {
-  return alpha([...new Set(names)]);
+  const set = new Set(names);
+  const fav = set.delete(FAVORIS);
+  return [...(fav ? [FAVORIS] : []), ...alpha([...set])];
 }
 
 /** Page d'un onglet : rangées par catégorie (les vides sont masquées) + filtres disponibles. */
@@ -261,6 +296,9 @@ export function tabView(kind: Kind, f: Filters, rowLimit = 40) {
 }
 
 function buildTab(kind: Kind, all: Card[], f: Filters, rowLimit: number) {
+  // Favoris des chaînes : tous pays confondus.
+  const f0 = f;
+  if (f.category === FAVORIS && (f.continent || f.country)) f = { ...f, continent: undefined, country: undefined };
   const filtered = all.filter((c) => matches(c, f));
   // Rubrique choisie : une seule rangée, complète.
   // Catégorie choisie : une seule rangée, triée comme demandé (le nombre affiché est fixé par l'appelant).
@@ -280,8 +318,8 @@ function buildTab(kind: Kind, all: Card[], f: Filters, rowLimit: number) {
       categories: orderCategories([...new Set(inGeo.flatMap((c) => c.categories))], kind),
       genres: kind === 'live' ? [] : alpha([...new Set(all.flatMap((c) => c.genres))]),
     },
-    geo: kind === 'live' ? geoFacets(all, f) : undefined,
-    steps: choiceSteps(kind, all, f),
+    geo: kind === 'live' ? geoFacets(all, f0) : undefined,
+    steps: choiceSteps(kind, all, f0),
   };
 }
 
@@ -293,8 +331,9 @@ function choiceSteps(kind: Kind, all: Card[], f: Filters) {
   const inCountry = kind !== 'live' ? all : f.country ? all.filter((c) => matches(c, { continent: f.continent, country: f.country })) : [];
   const cats = new Map<string, number>();
   for (const c of inCountry) for (const k of c.categories) cats.set(k, (cats.get(k) ?? 0) + 1);
+  if (kind === 'live') { const n = all.filter((c) => c.fav).length; if (n) cats.set(FAVORIS, n); else cats.delete(FAVORIS); }
   const categories = orderCategories([...cats.keys()], kind).map((name) => ({ name, count: cats.get(name)! }));
-  const inCat = f.category ? inCountry.filter((c) => c.categories.includes(f.category!)) : [];
+  const inCat = f.category === FAVORIS ? all.filter((c) => c.fav) : f.category ? inCountry.filter((c) => c.categories.includes(f.category!)) : [];
   const q = new Map<string, number>();
   for (const c of inCat) { const k = c.quality || NO_QUALITY; q.set(k, (q.get(k) ?? 0) + 1); }
   const qualities = ['4K', 'FHD', 'HD', 'SD', NO_QUALITY].filter((k) => q.has(k)).map((name) => ({ name, count: q.get(name)! }));

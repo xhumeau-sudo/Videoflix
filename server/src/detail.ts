@@ -1,5 +1,5 @@
 import { rankStreams, type Episode, type Item, type StreamInfo } from './catalog/merge.ts';
-import { cardsOf, groupKeys, metaFor, toCard } from './views.ts';
+import { cardsOf, groupKeys, isFavori, metaFor, toCard } from './views.ts';
 import { season as tmdbSeason, tmdbEnabled, lookup } from './tmdb.ts';
 import { getSource, getStreamChoice } from './db.ts';
 import { entryById, getCatalog } from './services.ts';
@@ -87,6 +87,7 @@ export async function itemDetail(item: Item) {
     tmdbId: source === 'tmdb' ? meta?.tmdbId : undefined,
     metaSource: source,
     manualStream: !!item.manualStream,
+    favori: isFavori(item.key),
     best: item.best ? streamView(item.best) : null,
     streams: item.streams.map(streamView),
     groups: item.groups,

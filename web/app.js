@@ -62,7 +62,7 @@ function setQuery(params) {
 // ---------------------------------------------------------------------------
 function card(c) {
   const img = c.image ? `<img src="${esc(c.image)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'fallback',textContent:this.closest('.card').dataset.title}))">` : `<span class="fallback">${esc(c.title)}</span>`;
-  const badges = [c.isNew ? '<span class="badge new">Nouveau</span>' : '', c.nas ? '<span class="badge nas">NAS</span>' : '', c.quality ? `<span class="badge">${esc(c.quality)}</span>` : ''].join('');
+  const badges = [c.fav ? '<span class="badge fav" title="Favori">★</span>' : '', c.isNew ? '<span class="badge new">Nouveau</span>' : '', c.nas ? '<span class="badge nas">NAS</span>' : '', c.quality ? `<span class="badge">${esc(c.quality)}</span>` : ''].join('');
   const sub = c.kind === 'live' ? '' : [c.year, c.rating ? `★ ${c.rating}` : '', c.kind === 'series' && c.episodes ? `${c.episodes} ép.` : ''].filter(Boolean).join(' · ');
   return `<a class="card ${c.kind}" href="#/item/${encodeURIComponent(c.key)}" data-title="${esc(c.title)}">
     <div class="art">${img}<div class="badges">${badges}</div></div>
@@ -270,6 +270,7 @@ async function renderItem(key) {
       ${d.overview ? `<p class="overview">${esc(d.overview)}</p>` : d.kind !== 'live' ? '<p class="muted">Pas de résumé pour ce titre.</p>' : ''}
       <div class="actions">
         ${d.best ? `<button class="btn primary" data-play="${d.best.id}">Lire</button>` : ''}
+        <button class="btn fav-btn ${d.favori ? 'on' : ''}" id="fav-btn" aria-pressed="${d.favori ? 'true' : 'false'}">${d.favori ? '★ Favori' : '☆ Ajouter aux favoris'}</button>
         ${d.kind !== 'live' ? '<button class="btn" id="fix-meta">Corriger la fiche</button>' : ''}
         ${d.manualStream ? '<button class="btn" id="auto-stream">Revenir au choix automatique</button>' : ''}
       </div>
@@ -296,6 +297,17 @@ async function renderItem(key) {
     render();
   }));
   view.querySelector('#fix-meta')?.addEventListener('click', () => fixMetaDialog(d));
+  view.querySelector('#fav-btn')?.addEventListener('click', async (ev) => {
+    const b = ev.currentTarget;
+    try {
+      const r = await api('/api/favoris', { method: 'POST', body: { key: d.key, favori: !d.favori } });
+      d.favori = r.favori;
+      b.classList.toggle('on', d.favori);
+      b.setAttribute('aria-pressed', String(d.favori));
+      b.textContent = d.favori ? '★ Favori' : '☆ Ajouter aux favoris';
+      toast(d.favori ? 'Ajouté aux favoris (catégorie « Favoris »)' : 'Retiré des favoris');
+    } catch (err) { toast(err.message, true); }
+  });
 }
 
 function fixMetaDialog(d) {
