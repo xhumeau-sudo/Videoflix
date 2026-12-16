@@ -163,3 +163,6 @@ dialog h2 { margin-top: 0; }
 .icon-btn.play { color: var(--accent); }
 .icon-btn.star.on { color: var(--accent); cursor: default; }
 .icon-btn:disabled { opacity: .35; cursor: not-allowed; }
+#mag-btn { white-space: nowrap; }
+#mag-btn.mag-on { color: var(--ok); border-color: var(--ok); }
+#mag-btn.mag-warn { color: var(--danger); border-color: var(--danger); }

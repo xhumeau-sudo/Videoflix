@@ -610,7 +610,7 @@ async function renderMagPanel(el) {
     const q = (id) => el.querySelector(`#${id}`);
     const send = async (body, msg) => {
       el.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-      try { const r = await api('/api/mag/emulateur', { method: 'POST', body }); draw(r); if (msg) toast(msg(r)); }
+      try { const r = await api('/api/mag/emulateur', { method: 'POST', body }); draw(r); drawMagBtn(r); if (msg) toast(msg(r)); }
       catch (err) { toast(err.message, true); draw(await api('/api/mag/emulateur')); }
     };
     q('mag-on')?.addEventListener('click', () => send({ actif: true }, () => 'Émulateur MAG activé'));
@@ -666,3 +666,32 @@ updateBtn.addEventListener('click', async () => {
   try { await api('/api/update', { method: 'POST' }); watchUpdate(); } catch (err) { toast(err.message, true); }
 });
 api('/api/update').then((st) => { if (st.running) watchUpdate(); }).catch(() => {});
+
+// ---------------------------------------------------------------------------
+// Interrupteur MAG dans la barre du haut (à côté de « Mettre à jour »), demande de Xavier du 16/12
+// ---------------------------------------------------------------------------
+const magBtn = document.getElementById('mag-btn');
+function drawMagBtn(e) {
+  if (!magBtn || !e) return;
+  magBtn.dataset.actif = e.actif ? '1' : '';
+  magBtn.classList.toggle('mag-on', e.actif);
+  magBtn.classList.toggle('mag-warn', e.actif && !!e.prise?.derniereErreur);
+  magBtn.textContent = e.actif ? '● MAG actif' : '○ MAG arrêté';
+  magBtn.title = e.actif
+    ? `Émulateur MAG actif${e.prise?.derniereErreur ? ` — prise Box Maroc : ${e.prise.derniereErreur}` : ' — prise Box Maroc coupée toutes les 30 s'}. Cliquer pour l'arrêter.`
+    : `Émulateur MAG arrêté${e.coupe ? ' — 0 connexion au portail' : ''}. Cliquer pour l'activer.`;
+}
+async function refreshMagBtn() { try { drawMagBtn(await api('/api/mag/emulateur')); } catch { /* serveur occupé */ } }
+magBtn?.addEventListener('click', async () => {
+  magBtn.disabled = true;
+  try {
+    const r = await api('/api/mag/emulateur', { method: 'POST', body: { actif: !magBtn.dataset.actif } });
+    drawMagBtn(r);
+    toast(r.actif ? (r.prise?.derniereErreur ? `Émulateur actif, mais la prise n'a pas répondu : ${r.prise.derniereErreur}` : 'Émulateur MAG activé : prise Box Maroc coupée')
+      : (r.coupe ? 'Émulateur MAG arrêté : 0 connexion restante' : `Attention : ${r.connexions} connexion(s) encore ouverte(s)`), r.actif && !!r.prise?.derniereErreur);
+    if (location.hash.startsWith('#/settings')) render();
+  } catch (err) { toast(err.message, true); }
+  magBtn.disabled = false;
+});
+refreshMagBtn();
+setInterval(refreshMagBtn, 15000);
