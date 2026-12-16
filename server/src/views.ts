@@ -118,7 +118,11 @@ function orderCategories(names: string[], kind: Kind): string[] {
 export function tabView(kind: Kind, f: Filters, rowLimit = 40) {
   const all = cardsOf(kind);
   const filtered = all.filter((c) => matches(c, f));
-  const catNames = new Set(filtered.flatMap((c) => c.categories));
+  // Rubrique choisie : une seule rangée, complète.
+  if (f.category) rowLimit = Infinity;
+  const catNames = f.category ? new Set([f.category]) : new Set(filtered.flatMap((c) => c.categories));
+  // Rubriques et qualités proposées : celles du pays ou continent choisi.
+  const inGeo = all.filter((c) => matches(c, { continent: f.continent, country: f.country }));
   const rows = orderCategories([...catNames], kind).map((cat) => {
     const inCat = sortCards(filtered.filter((c) => c.categories.includes(cat)), kind === 'live' ? 'title' : 'rating');
     return { category: cat, total: inCat.length, items: inCat.slice(0, rowLimit) };
@@ -128,8 +132,8 @@ export function tabView(kind: Kind, f: Filters, rowLimit = 40) {
     total: filtered.length,
     rows,
     filters: {
-      qualities: ['4K', 'FHD', 'HD', 'SD'].filter((q) => all.some((c) => c.quality === q)),
-      categories: orderCategories([...new Set(all.flatMap((c) => c.categories))], kind),
+      qualities: ['4K', 'FHD', 'HD', 'SD'].filter((q) => inGeo.some((c) => c.quality === q)),
+      categories: orderCategories([...new Set(inGeo.flatMap((c) => c.categories))], kind),
       genres: kind === 'live' ? [] : [...new Set(all.flatMap((c) => c.genres))].sort((a, b) => a.localeCompare(b, 'fr')),
     },
     geo: kind === 'live' ? geoFacets(all, f) : undefined,

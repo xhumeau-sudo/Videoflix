@@ -57,10 +57,10 @@ function card(c) {
 }
 
 /** Barre de filtres (qualité, catégorie, genre), partagée par les onglets et les pages de catégorie. */
-function filterBar(kind, filters, query, { withCategory = true, withSort = false } = {}) {
+function filterBar(kind, filters, query, { withCategory = true, withSort = false, withQuality = true } = {}) {
   const sel = (name, label, values) => values.length ? `<select data-filter="${name}" aria-label="${label}"><option value="">${label} : toutes</option>${values.map((v) => `<option ${query.get(name) === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>` : '';
   return `<div class="filters">
-    ${sel('quality', 'Qualité', filters.qualities)}
+    ${withQuality ? sel('quality', 'Qualité', filters.qualities) : ''}
     ${withCategory ? sel('category', 'Catégorie', filters.categories) : ''}
     ${kind !== 'live' ? sel('genre', 'Genre', filters.genres) : ''}
     ${withSort ? `<select data-filter="sort" aria-label="Trier par">${[['title', 'Titre'], ['year', 'Année'], ['rating', 'Note']].map(([v, l]) => `<option value="${v}" ${(query.get('sort') || 'title') === v ? 'selected' : ''}>Trier par ${l.toLowerCase()}</option>`).join('')}</select>` : ''}
@@ -89,13 +89,29 @@ function geoQuery(query) {
   }
   try { localStorage.setItem('vfx:geo', JSON.stringify({ continent: query.get('continent') || '', country: query.get('country') || '' })); } catch {}
 }
-function geoBar(geo) {
-  if (!geo) return '';
-  const link = (params, label, n, active) => `<a class="chip ${active ? 'active' : ''}" href="#/live?${new URLSearchParams(params)}">${esc(label)}${n != null ? `<span class="n">${n}</span>` : ''}</a>`;
-  const continents = [link({ continent: '' }, 'Tous les pays', null, !geo.continent), ...geo.continents.map((c) => link({ continent: c.name }, c.name, c.count, geo.continent === c.name))].join('');
-  const countries = geo.continent ? [link({ continent: geo.continent }, `Tout ${geo.continent === 'International' ? 'l\'international' : 'le continent'}`, null, !geo.country),
-    ...geo.countries.map((c) => link({ continent: geo.continent, country: c.name }, c.name, c.count, geo.country === c.name))].join('') : '';
-  return `<div class="geo-label">Continent</div><div class="geo">${continents}</div>${countries ? `<div class="geo-label">Pays</div><div class="geo">${countries}</div>` : ''}`;
+// Rangées de boutons : chaque choix garde les autres et propose toujours « Tous / Toutes ».
+function chipRow(label, key, values, query, allLabel, { reset = [] } = {}) {
+  if (!values.length) return '';
+  const { parts } = parseHash();
+  const href = (v) => {
+    const q = new URLSearchParams(query);
+    if (v) q.set(key, v); else if (key === 'continent') q.set(key, ''); else q.delete(key);
+    for (const r of reset) q.delete(r);
+    const qs = q.toString();
+    return `#/${parts.map(encodeURIComponent).join('/')}${qs ? `?${qs}` : ''}`;
+  };
+  const cur = query.get(key) || '';
+  const chip = (v, text, n) => `<a class="chip ${cur === v ? 'active' : ''}" href="${href(v)}">${esc(text)}${n != null ? `<span class="n">${n}</span>` : ''}</a>`;
+  return `<div class="geo-label">${label}</div><div class="geo">${chip('', allLabel)}${values.map((v) => typeof v === 'string' ? chip(v, v) : chip(v.name, v.name, v.count)).join('')}</div>`;
+}
+function chipBars(kind, data, query) {
+  const g = data.geo;
+  return [
+    g ? chipRow('Continent', 'continent', g.continents, query, 'Tous les continents', { reset: ['country', 'category'] }) : '',
+    g && g.continent ? chipRow('Pays', 'country', g.countries, query, 'Tous les pays', { reset: ['category'] }) : '',
+    chipRow(kind === 'live' ? 'Rubrique' : 'Catégorie', 'category', data.filters.categories, query, kind === 'live' ? 'Toutes les rubriques' : 'Toutes les catégories'),
+    chipRow('Qualité', 'quality', data.filters.qualities, query, 'Toutes les qualités'),
+  ].join('');
 }
 
 async function renderTab(kind, query) {
@@ -107,13 +123,13 @@ async function renderTab(kind, query) {
     const rows = data.rows.map((r) => `<section class="row">
         <div class="row-head"><h2>${esc(r.category)}</h2>
           <a href="#/cat/${kind}/${encodeURIComponent(r.category)}${qs.toString() ? `?${qs}` : ''}">Tout voir (${r.total})</a></div>
-        <div class="strip ${kind === 'live' ? 'live' : ''}">${r.items.map(card).join('')}</div>
+        <div class="${query.get('category') ? 'grid' : 'strip'} ${kind === 'live' ? 'live' : ''}">${r.items.map(card).join('')}</div>
       </section>`).join('');
     const where = kind === 'live' && (query.get('country') || query.get('continent')) ? ` · ${esc(query.get('country') || query.get('continent'))}` : '';
-    view.innerHTML = `<div class="page-head"><h1>${KIND_LABEL[kind]}</h1><span class="muted">${data.total} ${kind === 'live' ? 'chaînes' : 'titres'}${where}</span>
+    view.innerHTML = `<div class="page-head"><h1>${KIND_LABEL[kind]}</h1><span class="muted">${data.total} ${kind === 'live' ? (data.total > 1 ? 'chaînes' : 'chaîne') : (data.total > 1 ? 'titres' : 'titre')}${where}</span>
         ${data.enriching ? `<span class="muted small">Fiches en cours de récupération (${data.enriching} restantes)…</span>` : ''}</div>
-      ${kind === 'live' ? geoBar(data.geo) : ''}
-      ${filterBar(kind, data.filters, query)}
+      ${chipBars(kind, data, query)}
+      ${kind !== 'live' ? filterBar(kind, data.filters, query, { withCategory: false, withQuality: false }) : ''}
       ${rows || `<p class="empty">Rien à afficher ici pour l'instant. Ajoutez des sources dans l'écran <a href="#/sources">Sources</a>.</p>`}`;
     bindFilters();
     view.dataset.tab = KIND_TAB[kind];
