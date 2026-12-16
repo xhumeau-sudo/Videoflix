@@ -113,8 +113,21 @@ async function doRefresh(id: number): Promise<Source> {
         // seules les différences sont écrites à la fin (le NAS n'a pas le temps de tout recalculer en route).
         const firstLoad = db.countEntries(id) === 0;
         let last = 0;
+        let directsEcrits = false;
         const onProgress = (partial: RawEntry[]) => {
-          if (!firstLoad || Date.now() - last < 30000) return;
+          // Rechargement : les chaînes (rubriques nouvelles comme les adultes comprises) sont ajoutées dès qu'elles
+          // sont reçues, une seule fois, sans attendre les centaines de milliers d'épisodes de séries (16/12 : plus
+          // d'une demi-heure). Écriture partielle : rien n'est retiré avant la fin.
+          if (!firstLoad) {
+            if (directsEcrits) return;
+            directsEcrits = true;
+            const directs = partial.filter((e) => e.kind === 'live');
+            const d = db.replaceEntries(id, finalize(directs, { liveOnly: !!c.liveOnly, frenchOnly: !!c.frenchOnly }).filter((e) => e.kind === 'live'), { partial: true });
+            log.info(`Source « ${src.name} » : ${directs.length} chaînes reçues (${d.added} nouvelles), films et séries en cours…`);
+            if (d.added || d.changed) invalidateCatalog({ background: true });
+            return;
+          }
+          if (Date.now() - last < 30000) return;
           last = Date.now();
           db.replaceEntries(id, finalize(partial, {}), { partial: true });
           invalidateCatalog({ background: true });

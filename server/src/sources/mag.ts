@@ -229,6 +229,7 @@ export class MagClient {
       const chs = await this.paged({ type: 'itv', action: 'get_ordered_list', genre: id, sortby: 'number', fav: 0, hd: 0 }, 50)
         .catch((e) => { if (e instanceof MagStoppedError) throw e; log.warn('MAG rubrique', String(g.title), String(e)); return []; });
       for (const ch of chs) ajouter(ch, id);
+      log.info(`Portail MAG : rubrique absente de la liste complète « ${String(g.title)} » : ${chs.length} chaîne(s)`);
     }
     verifier();
     opts.onProgress?.(entries);

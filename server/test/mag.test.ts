@@ -14,7 +14,7 @@ const GOOD_MAC = '00:1A:79:12:34:56';
 
 /** Faux portail Stalker : une seule MAC autorisée, jeton qui expire sur demande. */
 function fakePortal() {
-  const state = { handshakes: 0, macsSeen: new Set<string>(), expireNext: false, token: '', rubriques: [] as string[] };
+  const state = { handshakes: 0, macsSeen: new Set<string>(), expireNext: false, token: '', rubriques: [] as string[], sansAdultes: false, seriesBloquees: null as Promise<void> | null };
   const server = createServer((req, res) => {
     const url = new URL(req.url!, 'http://x');
     if (url.pathname !== '/stalker_portal/server/load.php') { res.writeHead(404).end(); return; }
@@ -34,6 +34,7 @@ function fakePortal() {
       return;
     }
     if (q.action === 'get_profile') return send({ id: '1', name: 'abonné', status: 0 });
+    if (q.type === 'itv' && q.action === 'get_genres' && state.sansAdultes) return send([{ id: '5', title: 'Info' }]);
     if (q.type === 'itv' && q.action === 'get_genres') return send([{ id: '*', title: 'Tout' }, { id: '5', title: 'Info' }, { id: '9', title: 'ADULTS | OTT', censored: 1 }]);
     if (q.type === 'itv' && q.action === 'get_ordered_list') {
       state.rubriques.push(q.genre);
@@ -46,7 +47,7 @@ function fakePortal() {
       const data = p === 1 ? [{ id: 1, name: 'Film A', year: '1960', cmd: 'cmdA' }] : [{ id: 2, name: 'Série B', is_series: '1', series: [1, 2], cmd: 'cmdB' }];
       return send({ total_items: 2, max_page_items: 1, data });
     }
-    if (q.type === 'series') return send([]);
+    if (q.type === 'series') { if (state.seriesBloquees) { void state.seriesBloquees.then(() => send([])); return; } return send([]); }
     if (q.action === 'create_link') return send({ cmd: `ffmpeg http://stream.example/${q.cmd}?series=${q.series}` });
     send(null);
   });
@@ -148,4 +149,28 @@ test('create_link : formats de réponse des portails', async () => {
   assert.equal(linkFromResponse({ cmd: 'ffmpeg http://localhost/ch/1_' }), null);
   assert.equal(linkFromResponse({ cmd: '' }), null);
   assert.equal(extractUrl('auto http://h/z extra'), 'http://h/z');
+});
+
+test('rechargement du portail : nouvelles chaînes (rubrique adultes) ajoutées sans attendre la fin des séries', async () => {
+  const { server, state } = fakePortal();
+  const base = await listen(server);
+  const db = await import('../src/db.ts');
+  const svc = await import('../src/services.ts');
+  try {
+    const src = db.createSource('Box', 'mag', { portal: `${base}/stalker_portal/c/`, mac: GOOD_MAC, model: 'MAG351' });
+    state.sansAdultes = true;
+    await svc.refreshSource(src.id);                       // premier chargement, sans rubrique adultes
+    const charme = () => db.listEntriesOfSource(src.id).filter((e) => e.name === 'Chaîne charme').length;
+    assert.equal(charme(), 0);
+    state.sansAdultes = false;
+    let liberer!: () => void;
+    state.seriesBloquees = new Promise<void>((r) => { liberer = r; });
+    const fin = svc.refreshSource(src.id);                  // rechargement : séries bloquées (portail lent)
+    for (let i = 0; i < 50 && !charme(); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(charme(), 1, 'chaîne adultes en base avant la fin des séries');
+    assert.ok(db.listEntriesOfSource(src.id).some((e) => e.kind === 'movie'), 'rien retiré en route');
+    liberer();
+    await fin;
+    assert.equal(charme(), 1);
+  } finally { server.close(); }
 });
