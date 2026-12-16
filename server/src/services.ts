@@ -101,20 +101,22 @@ async function doRefresh(id: number): Promise<Source> {
       }
       case 'mag': {
         // Les chaînes s'affichent dès qu'elles sont reçues, puis films et séries au fil de l'eau.
+        // Mise à jour partielle : la liste déjà en cache reste entière pendant le rechargement.
         let last = 0;
         const onProgress = (partial: RawEntry[]) => {
-          if (Date.now() - last < 5000) return;
+          if (Date.now() - last < 20000) return;
           last = Date.now();
-          db.replaceEntries(id, finalize(partial, {}));
+          db.replaceEntries(id, finalize(partial, {}), { partial: true });
           invalidateCatalog();
         };
         raw = await magClient(src).fetchCatalog({ vod: c.vod !== false, series: c.series !== false, onProgress });
         break;
       }
     }
-    db.replaceEntries(id, finalize(raw, { liveOnly: !!c.liveOnly, frenchOnly: !!c.frenchOnly }));
+    const diff = db.replaceEntries(id, finalize(raw, { liveOnly: !!c.liveOnly, frenchOnly: !!c.frenchOnly }));
     db.markRefreshed(id, null);
-    log.info(`Source « ${src.name} » rafraîchie : ${raw.length} entrées`);
+    lastDiffs.set(id, diff);
+    log.info(`Source « ${src.name} » rafraîchie : ${raw.length} entrées (+${diff.added} / -${diff.removed})`);
   } catch (err) {
     const msg = err instanceof MacRefusedError ? err.message : `Échec du rafraîchissement : ${err instanceof Error ? err.message : String(err)}`;
     db.markRefreshed(id, msg);
@@ -127,6 +129,55 @@ async function doRefresh(id: number): Promise<Source> {
 }
 
 export function isRefreshing(id: number): boolean { return refreshing.has(id); }
+
+// ---------------------------------------------------------------------------
+// Bouton « Mettre à jour » : toutes les sources, en différentiel
+// ---------------------------------------------------------------------------
+const lastDiffs = new Map<number, db.EntryDiff>();
+export interface UpdateState {
+  running: boolean; startedAt: string | null; finishedAt: string | null;
+  sources: { id: number; name: string; state: 'en cours' | 'terminée' | 'erreur'; added?: number; removed?: number; error?: string }[];
+  added: Record<'live' | 'movie' | 'series', number>; removed: number;
+}
+let update: UpdateState = { running: false, startedAt: null, finishedAt: null, sources: [], added: { live: 0, movie: 0, series: 0 }, removed: 0 };
+export function updateState(): UpdateState { return update; }
+
+/** Recharge toutes les sources actives ; seules les différences sont écrites, et les fiches des nouveautés passent en premier. */
+export function updateAll(): UpdateState {
+  if (update.running) return update;
+  const sources = db.listSources().filter((s) => s.enabled);
+  const state: UpdateState = {
+    running: true, startedAt: new Date().toISOString(), finishedAt: null,
+    sources: sources.map((s) => ({ id: s.id, name: s.name, state: 'en cours' })), added: { live: 0, movie: 0, series: 0 }, removed: 0,
+  };
+  update = state;
+  void Promise.all(sources.map(async (s, i) => {
+    const row = state.sources[i];
+    try {
+      await refreshSource(s.id);
+      const d = lastDiffs.get(s.id);
+      row.state = 'terminée';
+      row.added = d?.added ?? 0;
+      row.removed = d?.removed ?? 0;
+      if (d) {
+        for (const k of ['live', 'movie', 'series'] as const) state.added[k] += d.addedByKind[k];
+        state.removed += d.removed;
+      }
+    } catch (err) {
+      row.state = 'erreur';
+      row.error = err instanceof Error ? err.message : String(err);
+    }
+  })).then(() => {
+    state.running = false;
+    state.finishedAt = new Date().toISOString();
+    invalidateCatalog();
+    onUpdated?.();
+  });
+  return state;
+}
+let onUpdated: (() => void) | null = null;
+/** Appelé à la fin d'une mise à jour (ex. : récupérer d'abord les fiches des nouveautés). */
+export function setOnUpdated(fn: () => void): void { onUpdated = fn; }
 
 // ---------------------------------------------------------------------------
 // Catalogue fusionné (mis en cache, reconstruit après chaque changement)

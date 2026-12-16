@@ -49,7 +49,7 @@ function setQuery(params) {
 // ---------------------------------------------------------------------------
 function card(c) {
   const img = c.image ? `<img src="${esc(c.image)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'fallback',textContent:this.closest('.card').dataset.title}))">` : `<span class="fallback">${esc(c.title)}</span>`;
-  const badges = [c.nas ? '<span class="badge nas">NAS</span>' : '', c.quality ? `<span class="badge">${esc(c.quality)}</span>` : ''].join('');
+  const badges = [c.isNew ? '<span class="badge new">Nouveau</span>' : '', c.nas ? '<span class="badge nas">NAS</span>' : '', c.quality ? `<span class="badge">${esc(c.quality)}</span>` : ''].join('');
   const sub = c.kind === 'live' ? '' : [c.year, c.rating ? `★ ${c.rating}` : '', c.kind === 'series' && c.episodes ? `${c.episodes} ép.` : ''].filter(Boolean).join(' · ');
   return `<a class="card ${c.kind}" href="#/item/${encodeURIComponent(c.key)}" data-title="${esc(c.title)}">
     <div class="art">${img}<div class="badges">${badges}</div></div>
@@ -73,30 +73,72 @@ function bindFilters() {
 // ---------------------------------------------------------------------------
 // Onglets
 // ---------------------------------------------------------------------------
+// Dernier écran de chaque onglet, affiché tout de suite au retour pendant que le serveur répond.
+const tabCache = (url) => { try { return JSON.parse(localStorage.getItem(`vfx:${url}`) || 'null'); } catch { return null; } };
+const saveTabCache = (url, data) => { try { localStorage.setItem(`vfx:${url}`, JSON.stringify(data)); } catch {} };
+
+// TV en direct : continent, puis pays (choix mémorisés), puis rubriques.
+const GEO_KEYS = ['continent', 'country'];
+function geoQuery(query) {
+  if (!query.has('continent')) {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem('vfx:geo') || 'null'); } catch {}
+    const g = saved || { continent: 'Europe', country: 'France' };
+    if (g.continent) query.set('continent', g.continent);
+    if (g.country) query.set('country', g.country);
+  }
+  try { localStorage.setItem('vfx:geo', JSON.stringify({ continent: query.get('continent') || '', country: query.get('country') || '' })); } catch {}
+}
+function geoBar(geo) {
+  if (!geo) return '';
+  const link = (params, label, n, active) => `<a class="chip ${active ? 'active' : ''}" href="#/live?${new URLSearchParams(params)}">${esc(label)}${n != null ? `<span class="n">${n}</span>` : ''}</a>`;
+  const continents = [link({ continent: '' }, 'Tous les pays', null, !geo.continent), ...geo.continents.map((c) => link({ continent: c.name }, c.name, c.count, geo.continent === c.name))].join('');
+  const countries = geo.continent ? [link({ continent: geo.continent }, `Tout ${geo.continent === 'International' ? 'l\'international' : 'le continent'}`, null, !geo.country),
+    ...geo.countries.map((c) => link({ continent: geo.continent, country: c.name }, c.name, c.count, geo.country === c.name))].join('') : '';
+  return `<div class="geo-label">Continent</div><div class="geo">${continents}</div>${countries ? `<div class="geo-label">Pays</div><div class="geo">${countries}</div>` : ''}`;
+}
+
 async function renderTab(kind, query) {
+  if (kind === 'live') geoQuery(query);
   const qs = new URLSearchParams();
-  for (const k of ['quality', 'category', 'genre']) if (query.get(k)) qs.set(k, query.get(k));
-  const data = await api(`/api/tabs/${kind}?${qs}`);
-  const tab = KIND_TAB[kind];
-  const rows = data.rows.map((r) => `<section class="row">
-      <div class="row-head"><h2>${esc(r.category)}</h2>
-        <a href="#/cat/${kind}/${encodeURIComponent(r.category)}${qs.toString() ? `?${qs}` : ''}">Tout voir (${r.total})</a></div>
-      <div class="strip ${kind === 'live' ? 'live' : ''}">${r.items.map(card).join('')}</div>
-    </section>`).join('');
-  view.innerHTML = `<div class="page-head"><h1>${KIND_LABEL[kind]}</h1><span class="muted">${data.total} ${kind === 'live' ? 'chaînes' : 'titres'}</span>
-      ${data.enriching ? `<span class="muted small">Fiches TMDB en cours de récupération (${data.enriching} restantes)…</span>` : ''}</div>
-    ${filterBar(kind, data.filters, query)}
-    ${rows || `<p class="empty">Rien à afficher ici pour l'instant. Ajoutez des sources dans l'écran <a href="#/sources">Sources</a>.</p>`}`;
-  bindFilters();
-  view.dataset.tab = tab;
+  for (const k of ['quality', 'category', 'genre', ...(kind === 'live' ? GEO_KEYS : [])]) if (query.get(k)) qs.set(k, query.get(k));
+  const url = `/api/tabs/${kind}?${qs}`;
+  const draw = (data) => {
+    const rows = data.rows.map((r) => `<section class="row">
+        <div class="row-head"><h2>${esc(r.category)}</h2>
+          <a href="#/cat/${kind}/${encodeURIComponent(r.category)}${qs.toString() ? `?${qs}` : ''}">Tout voir (${r.total})</a></div>
+        <div class="strip ${kind === 'live' ? 'live' : ''}">${r.items.map(card).join('')}</div>
+      </section>`).join('');
+    const where = kind === 'live' && (query.get('country') || query.get('continent')) ? ` · ${esc(query.get('country') || query.get('continent'))}` : '';
+    view.innerHTML = `<div class="page-head"><h1>${KIND_LABEL[kind]}</h1><span class="muted">${data.total} ${kind === 'live' ? 'chaînes' : 'titres'}${where}</span>
+        ${data.enriching ? `<span class="muted small">Fiches en cours de récupération (${data.enriching} restantes)…</span>` : ''}</div>
+      ${kind === 'live' ? geoBar(data.geo) : ''}
+      ${filterBar(kind, data.filters, query)}
+      ${rows || `<p class="empty">Rien à afficher ici pour l'instant. Ajoutez des sources dans l'écran <a href="#/sources">Sources</a>.</p>`}`;
+    bindFilters();
+    view.dataset.tab = KIND_TAB[kind];
+  };
+  const cached = tabCache(url);
+  if (cached) draw(cached);
+  const data = await api(url);
+  if (location.hash.replace(/^#\/?/, '').split('?')[0] !== KIND_TAB[kind]) return; // écran changé entre-temps
+  saveTabCache(url, data);
+  if (!cached || JSON.stringify(cached) !== JSON.stringify(data)) {
+    const y = window.scrollY;
+    draw(data);
+    if (cached) window.scrollTo(0, y);
+  }
 }
 
 async function renderCategory(kind, name, query) {
   const qs = new URLSearchParams();
-  for (const k of ['quality', 'genre', 'sort']) if (query.get(k)) qs.set(k, query.get(k));
-  const [data, tab] = await Promise.all([api(`/api/tabs/${kind}/category/${encodeURIComponent(name)}?${qs}`), api(`/api/tabs/${kind}`)]);
-  view.innerHTML = `<div class="page-head"><h1>${esc(name)}</h1><span class="muted">${KIND_LABEL[kind]} · ${data.total} titres</span>
-      <a class="btn" href="#/${KIND_TAB[kind]}">Retour</a></div>
+  for (const k of ['quality', 'genre', 'sort', 'continent', 'country']) if (query.get(k)) qs.set(k, query.get(k));
+  const back = new URLSearchParams();
+  for (const k of ['continent', 'country']) if (query.get(k)) back.set(k, query.get(k));
+  const [data, tab] = await Promise.all([api(`/api/tabs/${kind}/category/${encodeURIComponent(name)}?${qs}`), api(`/api/tabs/${kind}?${back}`)]);
+  const where = query.get('country') || query.get('continent');
+  view.innerHTML = `<div class="page-head"><h1>${esc(name)}</h1><span class="muted">${KIND_LABEL[kind]}${where ? ` · ${esc(where)}` : ''} · ${data.total} ${kind === 'live' ? 'chaînes' : 'titres'}</span>
+      <a class="btn" href="#/${KIND_TAB[kind]}${back.toString() ? `?${back}` : ''}">Retour</a></div>
     ${filterBar(kind, tab.filters, query, { withCategory: false, withSort: true })}
     <div class="grid ${kind === 'live' ? 'live' : ''}">${data.items.map(card).join('') || '<p class="empty">Aucun titre.</p>'}</div>`;
   bindFilters();
@@ -428,3 +470,41 @@ async function renderSettings() {
 
 initPlayer();
 render();
+
+// ---------------------------------------------------------------------------
+// Bouton « Mettre à jour » : nouvelles chaînes, films, séries et épisodes depuis la dernière fois
+// ---------------------------------------------------------------------------
+const updateBtn = document.getElementById('update-btn');
+function updateSummary(st) {
+  const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+  const parts = [[st.added.live, 'chaîne', 'chaînes'], [st.added.movie, 'film', 'films'], [st.added.series, 'épisode', 'épisodes']]
+    .filter(([n]) => n > 0).map(([n, one, many]) => plural(n, one, many));
+  const errors = st.sources.filter((s) => s.state === 'erreur').map((s) => s.name);
+  return (parts.length ? `Mise à jour terminée. Nouveautés : ${parts.join(', ')}.` : 'Mise à jour terminée : rien de nouveau.')
+    + (st.removed ? ` ${st.removed} flux disparus retirés.` : '') + (errors.length ? ` Échec : ${errors.join(', ')}.` : '');
+}
+async function watchUpdate() {
+  updateBtn.classList.add('running');
+  for (;;) {
+    const st = await api('/api/update').catch(() => null);
+    if (!st) break;
+    const left = st.sources.filter((s) => s.state === 'en cours').map((s) => s.name);
+    if (!st.running) {
+      updateBtn.classList.remove('running');
+      updateBtn.textContent = 'Mettre à jour';
+      toast(updateSummary(st), st.sources.some((s) => s.state === 'erreur'));
+      render();
+      return;
+    }
+    updateBtn.textContent = `Mise à jour… (${st.sources.length - left.length}/${st.sources.length})`;
+    updateBtn.title = left.length ? `En cours : ${left.join(', ')}` : '';
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  updateBtn.classList.remove('running');
+  updateBtn.textContent = 'Mettre à jour';
+}
+updateBtn.addEventListener('click', async () => {
+  if (updateBtn.classList.contains('running')) return;
+  try { await api('/api/update', { method: 'POST' }); watchUpdate(); } catch (err) { toast(err.message, true); }
+});
+api('/api/update').then((st) => { if (st.running) watchUpdate(); }).catch(() => {});

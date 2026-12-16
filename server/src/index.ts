@@ -217,7 +217,8 @@ function kindParam(s: string): Kind {
   return s as Kind;
 }
 function filters(q: URLSearchParams) {
-  return { quality: q.get('quality') || undefined, category: q.get('category') || undefined, genre: q.get('genre') || undefined, q: q.get('q') || undefined };
+  return { quality: q.get('quality') || undefined, category: q.get('category') || undefined, genre: q.get('genre') || undefined, q: q.get('q') || undefined,
+    continent: q.get('continent') || undefined, country: q.get('country') || undefined };
 }
 
 route('GET', '/api/tabs/:kind', ({ params, query }) => ({ ...tabView(kindParam(params[0]), filters(query)), enriching: enrichmentPending() }));
@@ -225,6 +226,9 @@ route('GET', '/api/tabs/:kind/category/:name', ({ params, query }) => {
   const sort = (['title', 'year', 'rating'].includes(query.get('sort') || '') ? query.get('sort') : 'title') as SortKey;
   return categoryView(kindParam(params[0]), params[1], filters(query), sort);
 });
+// Bouton « Mettre à jour » : toutes les sources en différentiel (chaînes, films, séries, épisodes).
+route('POST', '/api/update', () => svc.updateAll());
+route('GET', '/api/update', () => svc.updateState());
 route('GET', '/api/search', ({ query }) => searchView(query.get('q') || ''));
 
 function itemOr404(key: string | null) {

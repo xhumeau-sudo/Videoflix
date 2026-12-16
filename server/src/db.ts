@@ -36,10 +36,14 @@ export function openDb(file: string): DatabaseSync {
       checked_at TEXT
     );
     CREATE INDEX IF NOT EXISTS entries_source ON entries(source_id);
+    CREATE INDEX IF NOT EXISTS entries_source_url ON entries(source_id, url);
     CREATE TABLE IF NOT EXISTS tmdb_cache (key TEXT PRIMARY KEY, data TEXT NOT NULL, fetched_at TEXT NOT NULL DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS tmdb_override (item_key TEXT PRIMARY KEY, tmdb_id INTEGER NOT NULL, media_type TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS stream_choice (item_key TEXT PRIMARY KEY, source_id INTEGER NOT NULL, url TEXT NOT NULL);
   `);
+  // Migration : date d'arrivée d'un flux (rangée « Nouveautés »). NULL = chargé avec la source.
+  const cols = (db.prepare('PRAGMA table_info(entries)').all() as any[]).map((c) => c.name);
+  if (!cols.includes('added_at')) db.exec('ALTER TABLE entries ADD COLUMN added_at TEXT');
   return db;
 }
 
@@ -88,9 +92,11 @@ export function markRefreshed(id: number, error: string | null): void {
 
 // ---------- Entrées ----------
 /** Remplace les entrées d'une source en conservant l'état des flux déjà testés. */
-// Remplace les entrées d'une source en gardant l'identifiant (et l'état testé) de chaque flux
-// déjà connu, repéré par son adresse : une page ouverte pendant un rafraîchissement reste lisible.
-export function replaceEntries(sourceId: number, entries: (RawEntry & { kind: Kind; quality: Quality })[]): void {
+// Met à jour les entrées d'une source en différentiel : chaque flux déjà connu (repéré par son
+// adresse) garde son identifiant et son état testé, seuls les nouveaux sont ajoutés et, sauf en
+// mise à jour partielle (rafraîchissement en cours), les disparus supprimés.
+export interface EntryDiff { added: number; removed: number; addedByKind: Record<Kind, number> }
+export function replaceEntries(sourceId: number, entries: (RawEntry & { kind: Kind; quality: Quality })[], opts: { partial?: boolean } = {}): EntryDiff {
   const previous = new Map<string, { id: number; quality: string }>();
   const stale: number[] = [];
   for (const r of db.prepare('SELECT id, url, quality FROM entries WHERE source_id = ?').all(sourceId) as any[]) {
@@ -99,8 +105,12 @@ export function replaceEntries(sourceId: number, entries: (RawEntry & { kind: Ki
   }
   const upd = db.prepare(`UPDATE entries SET kind = ?, name = ?, tvg_id = ?, grp = ?, logo = ?, quality = ?, year = ?, series_name = ?,
     season = ?, episode = ?, episode_title = ?, extra = ? WHERE id = ?`);
-  const ins = db.prepare(`INSERT INTO entries(source_id, kind, name, url, tvg_id, grp, logo, quality, year, series_name, season, episode, episode_title, extra)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const ins = db.prepare(`INSERT INTO entries(source_id, kind, name, url, tvg_id, grp, logo, quality, year, series_name, season, episode, episode_title, extra, added_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  // Premier chargement d'une source : rien n'est une « nouveauté ».
+  const initial = previous.size === 0 && !getSetting<boolean>(`loaded:${sourceId}`, false);
+  const now = new Date().toISOString();
+  const diff: EntryDiff = { added: 0, removed: 0, addedByKind: { live: 0, movie: 0, series: 0 } };
   const del = db.prepare('DELETE FROM entries WHERE id = ?');
   const seen = new Set<string>();
   db.exec('BEGIN');
@@ -115,12 +125,16 @@ export function replaceEntries(sourceId: number, entries: (RawEntry & { kind: Ki
           e.seriesName ?? null, e.season ?? null, e.episode ?? null, e.episodeTitle ?? null, extra, p.id);
       } else {
         ins.run(sourceId, e.kind, e.name, e.url, e.tvgId ?? null, e.group ?? null, e.logo ?? null, e.quality || '', e.year ?? null,
-          e.seriesName ?? null, e.season ?? null, e.episode ?? null, e.episodeTitle ?? null, extra);
+          e.seriesName ?? null, e.season ?? null, e.episode ?? null, e.episodeTitle ?? null, extra, initial ? null : now);
+        diff.added++;
+        diff.addedByKind[e.kind]++;
       }
     }
-    for (const [url, p] of previous) if (!seen.has(url)) del.run(p.id);
+    if (!opts.partial) for (const [url, p] of previous) if (!seen.has(url)) { del.run(p.id); diff.removed++; }
     for (const id of stale) del.run(id);
+    if (!opts.partial && entries.length) setSetting(`loaded:${sourceId}`, true);
     db.exec('COMMIT');
+    return diff;
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
@@ -133,7 +147,7 @@ function rowToEntry(r: any): Entry {
     group: r.grp ?? undefined, logo: r.logo ?? undefined, quality: r.quality as Quality, year: r.year ?? undefined,
     seriesName: r.series_name ?? undefined, season: r.season ?? undefined, episode: r.episode ?? undefined,
     episodeTitle: r.episode_title ?? undefined, extra: r.extra ? JSON.parse(r.extra) : undefined,
-    status: r.status as StreamStatus, checkedAt: r.checked_at,
+    status: r.status as StreamStatus, checkedAt: r.checked_at, addedAt: r.added_at ?? null,
   };
 }
 export function listEnabledEntries(): Entry[] {

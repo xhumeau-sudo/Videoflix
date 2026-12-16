@@ -1,6 +1,7 @@
 import type { Kind } from './types.ts';
 import type { Item } from './catalog/merge.ts';
-import { CATEGORY_ORDER, computeCategories, liveCategories } from './catalog/categories.ts';
+import { CATEGORY_ORDER, computeCategories, liveCategories, LIVE_DEFAULT } from './catalog/categories.ts';
+import { CONTINENTS, countriesOf } from './catalog/countries.ts';
 import { normalizeName, QUALITY_RANK } from './catalog/normalize.ts';
 import { enqueue, lookupCached, type Meta } from './tmdb.ts';
 import { tmdbOverrideGet } from './db.ts';
@@ -19,6 +20,15 @@ export interface Card {
   rating?: number;
   streams: number;
   episodes?: number;
+  countries?: string[];            // chaînes en direct
+  continents?: string[];
+  isNew?: boolean;
+}
+
+/** Arrivé lors d'une mise à jour de moins de 14 jours. */
+const NEW_DAYS = 14;
+function isRecent(addedAt?: string): boolean {
+  return !!addedAt && Date.now() - Date.parse(addedAt) < NEW_DAYS * 86400e3;
 }
 
 /** Métadonnées affichables : Jellyfin pour le NAS (sauf correction manuelle), sinon TMDB (cache). */
@@ -30,15 +40,22 @@ export function metaFor(item: Item): { meta: Partial<Meta> | null; source: 'jell
     return { meta: { title: item.title, overview: j.overview, year: j.year, genres: j.genres ?? [], genreIds: [], rating: j.rating, runtimeMin: j.runtimeMin, poster: j.poster }, source: 'jellyfin' };
   }
   const m = lookupCached(item.key, mediaType, item.title, item.year);
-  if (m === undefined) enqueue(item.key, mediaType, item.title, item.year);
+  if (m === undefined) enqueue(item.key, mediaType, item.title, item.year, isRecent(item.addedAt));
   return { meta: m ?? null, source: m ? 'tmdb' : 'none' };
 }
 
 export function toCard(item: Item): Card {
   if (item.kind === 'live') {
+    const names = item.streams.map((s) => s.name);
+    const countries = countriesOf(names, item.tvgId, item.groups);
+    const cats = new Set(item.groups.length ? item.groups.flatMap((g) => liveCategories(g, names)) : liveCategories(undefined, names));
+    if (cats.size > 1) cats.delete(LIVE_DEFAULT);
     return {
       key: item.key, kind: 'live', title: item.title, image: item.logo, quality: item.quality, nas: false,
-      categories: [...new Set(item.groups.flatMap(liveCategories))].sort(), genres: [], streams: item.streams.length,
+      categories: [...cats].sort(), genres: [], streams: item.streams.length,
+      countries: countries.length ? countries.map((c) => c.name) : ['Autres pays'],
+      continents: countries.length ? countries.map((c) => c.continent) : ['International'], // aligné sur countries
+      isNew: isRecent(item.addedAt),
     };
   }
   const { meta } = metaFor(item);
@@ -47,14 +64,17 @@ export function toCard(item: Item): Card {
   return {
     key: item.key, kind: item.kind, title: item.title, image: meta?.poster ?? item.logo, year, quality: item.quality,
     nas: item.nas, genres, rating: meta?.rating,
-    categories: computeCategories({ kind: item.kind, genreIds: meta?.genreIds, genreNames: genres, year, fromArchive: item.fromArchive }),
+    categories: computeCategories({ kind: item.kind, genreIds: meta?.genreIds, genreNames: genres, groups: item.groups, year, fromArchive: item.fromArchive, isNew: isRecent(item.addedAt) }),
+    isNew: isRecent(item.addedAt),
     streams: item.streams.length, episodes: item.episodes?.length,
   };
 }
 
-export interface Filters { quality?: string; category?: string; genre?: string; q?: string }
+export interface Filters { quality?: string; category?: string; genre?: string; q?: string; continent?: string; country?: string }
 
 function matches(card: Card, f: Filters): boolean {
+  if (f.continent && !card.continents?.includes(f.continent)) return false;
+  if (f.country && !card.countries?.includes(f.country)) return false;
   if (f.quality && card.quality !== f.quality) return false;
   if (f.category && !card.categories.includes(f.category)) return false;
   if (f.genre && !card.genres.includes(f.genre)) return false;
@@ -90,7 +110,7 @@ export function sortCards(cards: Card[], sort: SortKey = 'title'): Card[] {
 }
 
 function orderCategories(names: string[], kind: Kind): string[] {
-  if (kind === 'live') return [...names].sort((a, b) => (a === 'Autres' ? 1 : b === 'Autres' ? -1 : a.localeCompare(b, 'fr')));
+  if (kind === 'live') return [...names].sort((a, b) => (a === LIVE_DEFAULT ? 1 : b === LIVE_DEFAULT ? -1 : a.localeCompare(b, 'fr')));
   return CATEGORY_ORDER.filter((c) => names.includes(c));
 }
 
@@ -112,7 +132,29 @@ export function tabView(kind: Kind, f: Filters, rowLimit = 40) {
       categories: orderCategories([...new Set(all.flatMap((c) => c.categories))], kind),
       genres: kind === 'live' ? [] : [...new Set(all.flatMap((c) => c.genres))].sort((a, b) => a.localeCompare(b, 'fr')),
     },
+    geo: kind === 'live' ? geoFacets(all, f) : undefined,
   };
+}
+
+/** Continents puis pays (avec nombre de chaînes) pour la navigation de la TV en direct. */
+function geoFacets(all: Card[], f: Filters) {
+  const count = (cards: Card[], pick: (c: Card) => string[] | undefined) => {
+    const m = new Map<string, number>();
+    for (const c of cards) for (const v of pick(c) ?? []) m.set(v, (m.get(v) ?? 0) + 1);
+    return m;
+  };
+  const byContinent = count(all, (c) => [...new Set(c.continents)]);
+  const continents = CONTINENTS.filter((c) => byContinent.has(c)).map((name) => ({ name, count: byContinent.get(name)! }));
+  const inContinent = f.continent ? all.filter((c) => c.continents?.includes(f.continent!)) : [];
+  // Pays du continent choisi seulement (une chaîne multi-pays n'apparaît pas sous un pays d'un autre continent).
+  const byCountry = count(inContinent, (c) => c.countries);
+  const countries = [...byCountry].filter(([n]) => inContinent.some((c) => c.countries?.includes(n) && countryContinent(c, n) === f.continent))
+    .map(([name, n]) => ({ name, count: n })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'fr'));
+  return { continents, countries, continent: f.continent ?? null, country: f.country ?? null };
+}
+function countryContinent(c: Card, country: string): string | undefined {
+  const i = c.countries?.indexOf(country) ?? -1;
+  return i >= 0 ? c.continents?.[i] : undefined;
 }
 
 export function categoryView(kind: Kind, category: string, f: Filters, sort: SortKey) {

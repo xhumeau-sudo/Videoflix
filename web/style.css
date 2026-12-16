@@ -117,3 +117,12 @@ dialog h2 { margin-top: 0; }
 .player-info { display: grid; gap: 2px; min-width: 0; }
 #player-origin { overflow-wrap: anywhere; user-select: all; }
 .origin { overflow-wrap: anywhere; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: var(--muted); user-select: all; }
+
+/* Navigation TV en direct : continent puis pays */
+.geo { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
+.geo .chip { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); text-decoration: none; white-space: nowrap; }
+.geo .chip.active { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 700; }
+.geo .chip .n { opacity: .65; margin-left: 4px; font-size: .9em; }
+.geo-label { font-size: 13px; color: var(--muted); margin-top: 4px; }
+#update-btn.running { opacity: .7; cursor: progress; }
+.badge.new { background: var(--accent); color: #111; }

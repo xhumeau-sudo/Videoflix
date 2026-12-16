@@ -37,6 +37,7 @@ export interface Item {
   tvgId?: string;
   jellyfin?: { id: string; overview?: string; genres?: string[]; rating?: number; runtimeMin?: number; year?: number; poster?: string };
   manualStream?: boolean;
+  addedAt?: string;                // arrivée la plus récente d'un de ses flux (mise à jour)
 }
 
 export interface SourceInfo { id: number; name: string; type: SourceType }
@@ -114,6 +115,7 @@ export function buildCatalog(entries: Entry[], sources: SourceInfo[], choices: M
     }
     if (!item.logo && e.logo) item.logo = e.logo;
     if (!item.year && e.year) item.year = e.year;
+    if (e.addedAt && (!item.addedAt || e.addedAt > item.addedAt)) item.addedAt = e.addedAt;
     if (e.group && !item.groups.includes(e.group)) item.groups.push(e.group);
     if (src.type === 'archive') item.fromArchive = true;
     if (src.type === 'jellyfin') {
@@ -165,6 +167,8 @@ export function buildCatalog(entries: Entry[], sources: SourceInfo[], choices: M
 }
 
 function cleanDisplay(name: string, kind: Kind): string {
+  // Préfixes pays/langue des fournisseurs, parfois doublés : « |FR| |FR| Titre », « |EX-YU| … ».
+  name = name.replace(/^(?:\s*\|\s*[A-Za-z]{2,3}(?:-[A-Za-z]{2})?\s*\|\s*)+/, '');
   // Films et séries : l'année est affichée à part.
   if (kind !== 'live') name = name.replace(/\s*[([]\s*(?:19|20)\d{2}\s*[)\]]\s*$/, '');
   // Retire les mentions techniques entre crochets/parenthèses à l'affichage (« (1080p) », « [Geo-blocked] »).

@@ -21,3 +21,20 @@ test('replaceEntries garde les identifiants des flux connus pendant un rafraîch
   assert.equal(a.name, 'A renommé');
   assert.equal(a.status, 'ok');
 });
+
+test('mise à jour différentielle : nouveautés datées, rien supprimé pendant un chargement partiel', () => {
+  const src = db.createSource('Portail 2', 'm3u-url', {});
+  const e = (name: string, url: string, kind: 'live' | 'movie' = 'movie') => ({ name, url, kind, quality: 'HD' as const });
+  const first = db.replaceEntries(src.id, [e('A', 'http://y/a'), e('B', 'http://y/b')]);
+  assert.equal(first.added, 2);
+  assert.ok(db.listEntriesOfSource(src.id).every((r) => r.addedAt === null), 'premier chargement : pas de nouveautés');
+
+  db.replaceEntries(src.id, [e('C', 'http://y/c', 'live')], { partial: true });
+  assert.equal(db.listEntriesOfSource(src.id).length, 3, 'partiel : A et B restent');
+
+  const d = db.replaceEntries(src.id, [e('A', 'http://y/a'), e('C', 'http://y/c', 'live'), e('D', 'http://y/d')]);
+  assert.deepEqual([d.added, d.removed, d.addedByKind.movie], [1, 1, 1]);
+  const rows = db.listEntriesOfSource(src.id);
+  assert.deepEqual(rows.map((r) => r.url).sort(), ['http://y/a', 'http://y/c', 'http://y/d']);
+  assert.ok(rows.find((r) => r.url === 'http://y/d')!.addedAt);
+});

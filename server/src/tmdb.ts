@@ -121,26 +121,34 @@ export async function season(tvId: number, n: number): Promise<SeasonMeta> {
   return m;
 }
 
-/** File d'enrichissement en tâche de fond (une requête à la fois, sans bloquer l'interface). */
+/** File d'enrichissement en tâche de fond (3 requêtes en parallèle, nouveautés en tête de file). */
 const queue: { itemKey: string; mediaType: 'movie' | 'tv'; title: string; year?: number }[] = [];
 const queued = new Set<string>();
-let running = false;
+let workers = 0;
+const WORKERS = 3;
+let done = 0;
 let onDone: (() => void) | null = null;
 
 export function setEnrichmentListener(fn: () => void): void { onDone = fn; }
 
-export function enqueue(itemKey: string, mediaType: 'movie' | 'tv', title: string, year?: number): void {
-  if (!tmdbEnabled() || queued.has(itemKey)) return;
+export function enqueue(itemKey: string, mediaType: 'movie' | 'tv', title: string, year?: number, priority = false): void {
+  if (!tmdbEnabled()) return;
+  if (queued.has(itemKey)) {
+    if (!priority) return;
+    const i = queue.findIndex((j) => j.itemKey === itemKey);
+    if (i <= 0) return;
+    queue.unshift(...queue.splice(i, 1));
+    return;
+  }
   queued.add(itemKey);
-  queue.push({ itemKey, mediaType, title, year });
-  if (!running) void drain();
+  const job = { itemKey, mediaType, title, year };
+  if (priority) queue.unshift(job); else queue.push(job);
+  while (workers < WORKERS) { workers++; void drain(); }
 }
 
 export function enrichmentPending(): number { return queue.length; }
 
 async function drain(): Promise<void> {
-  running = true;
-  let done = 0;
   while (queue.length) {
     const job = queue.shift()!;
     try {
@@ -155,9 +163,9 @@ async function drain(): Promise<void> {
     } finally {
       queued.delete(job.itemKey);
     }
-    if (++done % 25 === 0) onDone?.();
-    await new Promise((r) => setTimeout(r, 120));
+    if (++done % 50 === 0) onDone?.();
+    await new Promise((r) => setTimeout(r, 100));
   }
-  running = false;
-  onDone?.();
+  workers--;
+  if (workers === 0) onDone?.();
 }

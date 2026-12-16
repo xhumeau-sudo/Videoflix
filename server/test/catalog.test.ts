@@ -139,3 +139,27 @@ test('catégories', () => {
   assert.deepEqual(computeCategories({ kind: 'movie' }), ['Autres']);
   assert.deepEqual(liveCategories('News;Kids'), ['Information', 'Jeunesse']);
 });
+
+test('pays et continent des chaînes : préfixe fournisseur, tvg-id, groupe', async () => {
+  const { countriesOf, countryFromName } = await import('../src/catalog/countries.ts');
+  assert.equal(countryFromName('|FR| TF1 HD')?.name, 'France');
+  assert.equal(countryFromName('|EX-YU| 24 KITCHEN HD')?.name, 'Balkans (ex-Yougoslavie)');
+  assert.equal(countryFromName('|ARG| A24')?.continent, 'Amérique latine');
+  assert.equal(countryFromName('|AR| 2M MONDE')?.name, 'Monde arabe');
+  assert.equal(countryFromName('TF1'), null);
+  assert.deepEqual(countriesOf(['TF1 HD'], 'TF1.fr@SD', []).map((c) => c.name), ['France']);
+  assert.deepEqual(countriesOf(['BBC One'], undefined, ['SKY UK | OTT']).map((c) => c.name), ['Royaume-Uni']);
+  assert.deepEqual(countriesOf(['|BE| ATV', '|BE| ATV HD'], 'atv.nl', ['NETHERLANDS | OTT']).map((c) => c.name), ['Belgique']);
+});
+
+test('rubriques des chaînes et catégories des films selon la rubrique du fournisseur', async () => {
+  const { liveCategories, computeCategories } = await import('../src/catalog/categories.ts');
+  assert.deepEqual(liveCategories('SPORTS INTL | OTT', ['|BE| PLAY SPORTS 1 FHD']), ['Sport']);
+  assert.deepEqual(liveCategories('FRANCE HD | OTT', ['|FR| 6TER HD']), ['Généralistes et autres']);
+  assert.deepEqual(liveCategories('Kids;Animation', ['Gulli']).sort(), ['Animation', 'Jeunesse']);
+  assert.deepEqual(computeCategories({ kind: 'movie', groups: ['|FR| COMÉDIE DRAMATIQUE'] }), ['Comédie', 'Drame']);
+  assert.deepEqual(computeCategories({ kind: 'movie', groups: ['|FR| MARVEL | DC COMICS'], genreIds: [28, 878] }), ['Action', 'Science-fiction', 'Super-héros']);
+  // La fiche prime sur la rubrique du fournisseur.
+  assert.deepEqual(computeCategories({ kind: 'movie', groups: ['|FR| DOCUMENTAIRE'], genreIds: [35] }), ['Comédie']);
+  assert.deepEqual(computeCategories({ kind: 'movie', groups: ['|FR| FILMS 80\'s'], isNew: true }), ['Nouveautés', 'Autres']);
+});

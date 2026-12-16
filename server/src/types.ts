@@ -38,4 +38,5 @@ export interface Entry extends RawEntry {
   status: StreamStatus;
   checkedAt: string | null;
   quality: Quality;
+  addedAt?: string | null;        // arrivée lors d'une mise à jour (null = premier chargement)
 }

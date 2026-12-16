@@ -58,7 +58,7 @@ export function parseSeasonEpisode(name: string): { season: number; episode: num
 export function normalizeName(name: string): string {
   let s = stripAccents(name).toLowerCase();
   // Préfixes de fournisseurs « FR: », « |FR| », « FR - »
-  s = s.replace(new RegExp(`^\\s*(?:\\|\\s*)?${LANG}\\s*(?:\\||:|-|–)\\s*`, 'i'), '');
+  s = s.replace(new RegExp(`^(?:\\s*(?:\\|\\s*)?${LANG}\\s*(?:\\||:|-|–)\\s*)+`, 'i'), '');
   // Contenu entre crochets : toujours retiré (langue, année, « Geo-blocked »…)
   s = s.replace(/\[[^\]]*\]/g, ' ');
   // Parenthèses : retirées si elles contiennent une langue, une année ou une qualité
@@ -77,7 +77,7 @@ export function normalizeName(name: string): string {
 /** Nom nettoyé pour la recherche TMDB (garde la casse, retire le bruit). */
 export function cleanTitle(name: string): string {
   let s = name;
-  s = s.replace(new RegExp(`^\\s*(?:\\|\\s*)?${LANG}\\s*(?:\\||:|-|–)\\s*`, 'i'), '');
+  s = s.replace(new RegExp(`^(?:\\s*(?:\\|\\s*)?${LANG}\\s*(?:\\||:|-|–)\\s*)+`, 'i'), '');
   s = s.replace(/\[[^\]]*\]/g, ' ').replace(/\((?:19|20)\d{2}\)/g, ' ');
   s = s.replace(/\(([^)]*)\)/g, (all, inner: string) => (detectQuality(inner) || new RegExp(`^${LANG}$`, 'i').test(inner.trim()) ? ' ' : all));
   s = s.replace(/\.(mp4|mkv|avi|m4v|ts|webm)$/i, '');
