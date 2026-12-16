@@ -87,3 +87,35 @@ test('film MKV au son AC3 : image copiée, son converti en AAC, départ à la po
     upstream.close(); app.close();
   }
 });
+
+test('film converti : en avançant, le son repart du même point que l\'image (image clé précédente), sans décalage', { skip: !hasFfmpeg() && 'ffmpeg absent' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vfx-sync-'));
+  const src = join(dir, 'film.mkv');
+  // Images clés à 0, 10 et 20 s ; son : bip de 0 à 12 s, puis silence.
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=12',
+    '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono', '-filter_complex', '[1][2]concat=n=2:v=0:a=1[a]', '-map', '0:v', '-map', '[a]',
+    '-t', '24', '-c:v', 'libx264', '-g', '250', '-keyint_min', '250', '-sc_threshold', '0', '-c:a', 'ac3', src]);
+  const data = readFileSync(src);
+  const upstream: Server = createServer((req, res) => {
+    const m = /bytes=(\d+)-/.exec(req.headers.range || '');
+    const from = m ? Number(m[1]) : 0;
+    res.writeHead(m ? 206 : 200, { 'Content-Type': 'video/x-matroska', 'Accept-Ranges': 'bytes', 'Content-Length': data.length - from,
+      ...(m ? { 'Content-Range': `bytes ${from}-${data.length - 1}/${data.length}` } : {}) });
+    res.end(data.subarray(from));
+  });
+  const app: Server = createServer((req, res) => { void handleRemux(req, res, req.url!.split('/')[3]); });
+  const listen = async (s: Server) => { await new Promise<void>((r) => s.listen(0, '127.0.0.1', r)); return `http://127.0.0.1:${(s.address() as AddressInfo).port}`; };
+  const up = await listen(upstream), base = await listen(app);
+  try {
+    const r = await fetch(base + filmAacUrl(`${up}/vod/leon.mkv`, undefined, 14));
+    const out = join(dir, 'out.mp4');
+    (await import('node:fs')).writeFileSync(out, Buffer.from(await r.arrayBuffer()));
+    // L'image repart de 10 s : le son doit aussi repartir de 10 s, donc 2 s de bip avant le silence.
+    const err = (await import('node:child_process')).spawnSync('ffmpeg', ['-hide_banner', '-i', out, '-af', 'silencedetect=d=0.5', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+    const m = /silence_start: ([\d.]+)/.exec(err);
+    assert.ok(m, 'silence trouvé');
+    assert.ok(Math.abs(Number(m![1]) - 2) < 0.3, `son calé sur l'image (silence attendu à 2 s, obtenu ${m![1]})`);
+  } finally {
+    upstream.close(); app.close();
+  }
+});

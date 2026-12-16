@@ -205,7 +205,7 @@ export async function handleRemux(req: IncomingMessage, res: ServerResponse, tok
     return;
   }
   const ff = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-fflags', '+genpts+discardcorrupt',
-    '-i', 'pipe:0', '-map', '0:v:0?', '-map', '0:a:0?', '-c:v', 'copy', '-c:a', 'aac', '-ac', '2', '-b:a', '160k',
+    '-i', 'pipe:0', '-map', '0:v:0?', '-map', '0:a:0?', '-c:v', 'copy', '-af', 'aresample=async=1', '-c:a', 'aac', '-ac', '2', '-b:a', '160k',
     '-f', 'mpegts', 'pipe:1'], { stdio: ['pipe', 'pipe', 'pipe'] });
   let stopped = false;
   const stop = () => {
@@ -234,8 +234,13 @@ function remuxFilm(req: IncomingMessage, res: ServerResponse, url: string, heade
   const extra = Object.entries(rest).map(([k, v]) => `${k}: ${v}\r\n`).join('');
   const args = ['-hide_banner', '-loglevel', 'error', '-reconnect', '1', '-reconnect_delay_max', '5', '-user_agent', ua];
   if (extra) args.push('-headers', extra);
-  if (startSec > 0) args.push('-ss', String(startSec));
-  args.push('-i', url, '-map', '0:v:0?', '-map', '0:a:0?', '-sn', '-dn', '-c:v', 'copy', '-c:a', 'aac', '-ac', '2', '-b:a', '192k',
+  // Image copiée : elle repart forcément de l'image clé précédente. -noaccurate_seek fait repartir le son
+  // du même point (sinon le son part pile à startSec, jusqu'à plusieurs secondes avant l'image).
+  if (startSec > 0) args.push('-noaccurate_seek', '-ss', String(startSec));
+  // aresample async : comble les trous du son. Au début du film, first_pts=0 garde aussi le décalage d'origine
+  // (piste audio qui commence après l'image) ; en reprise, il décalerait au contraire le son de l'écart à startSec.
+  const af = startSec > 0 ? 'aresample=async=1' : 'aresample=async=1:first_pts=0';
+  args.push('-i', url, '-map', '0:v:0?', '-map', '0:a:0?', '-sn', '-dn', '-c:v', 'copy', '-af', af, '-c:a', 'aac', '-ac', '2', '-b:a', '192k',
     '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', 'pipe:1');
   const ff = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
   let stopped = false;
