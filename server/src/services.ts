@@ -7,7 +7,7 @@ import { fetchArchiveFilms } from './sources/archive.ts';
 import { fetchJellyfinLibrary, type JellyfinConfig } from './sources/jellyfin.ts';
 import { MagClient, MacRefusedError, type MagConfig } from './sources/mag.ts';
 import { classify } from './catalog/classify.ts';
-import { detectQuality, extractYear, parseSeasonEpisode, qualityFromHeight } from './catalog/normalize.ts';
+import { detectQuality, extractYear, isSeparator, parseSeasonEpisode, qualityFromHeight } from './catalog/normalize.ts';
 import { buildCatalog, type Item } from './catalog/merge.ts';
 import { fetchText, fetchWithTimeout } from './http.ts';
 import { log, registerSecret } from './log.ts';
@@ -52,7 +52,7 @@ function finalize(raw: RawEntry[], opts: { liveOnly?: boolean; frenchOnly?: bool
   const seen = new Set<string>();
   for (const e of raw) {
     if (opts.frenchOnly && !(FRENCH_RE.test(e.tvgId || '') || FRENCH_RE.test(e.name) || FRENCH_RE.test(e.group || ''))) continue;
-    if (seen.has(e.url)) continue;
+    if (seen.has(e.url) || isSeparator(e.name)) continue;
     seen.add(e.url);
     const kind = classify(e, { liveOnly: opts.liveOnly });
     const r: RawEntry & { kind: Kind; quality: Quality } = { ...e, kind, quality: e.quality || detectQuality(`${e.name} ${e.tvgId ?? ''}`) };

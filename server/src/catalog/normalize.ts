@@ -87,3 +87,15 @@ export function cleanTitle(name: string): string {
   s = s.replace(/\s+/g, ' ').trim();
   return s;
 }
+
+/**
+ * Faux intitulés de rubrique glissés par les fournisseurs dans leurs listes
+ * (« ★-|FR| DIVERTISSEMENT FHD |FR|-★ », « ##### SPORT ##### », « ----- »).
+ */
+export function isSeparator(name: string): boolean {
+  const n = name.trim();
+  if (!n) return true;
+  if (/[★☆●•◆◇■□▶►✦✪✯✰]/.test(n)) return true;
+  if (/(?:#{3,}|={3,}|-{4,}|\*{3,}|_{4,}|~{3,}|\.{5,})/.test(n)) return true;
+  return !/[\p{L}\p{N}]/u.test(n);
+}

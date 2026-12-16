@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeName, detectQuality, parseSeasonEpisode, cleanTitle, extractYear } from '../src/catalog/normalize.ts';
+import { normalizeName, detectQuality, parseSeasonEpisode, cleanTitle, extractYear, isSeparator } from '../src/catalog/normalize.ts';
 import { classify } from '../src/catalog/classify.ts';
 import { parseM3U } from '../src/sources/m3u.ts';
 import { buildCatalog, rankStreams, type StreamInfo } from '../src/catalog/merge.ts';
@@ -16,6 +16,15 @@ test('nom normalisé : accents, majuscules, qualité, langue et année entre cro
   assert.equal(normalizeName('Arte Ⓖ'), 'arte');
   assert.equal(normalizeName('FR: TF1 HD'), 'tf1');
   assert.equal(normalizeName('France 3 (Alpes)'), 'france 3 alpes');
+});
+
+test('faux intitulés de rubrique', () => {
+  assert.ok(isSeparator('●★-|FR| DIVERTISSEMENT FHD |FR|-★●'));
+  assert.ok(isSeparator('##### SPORT #####'));
+  assert.ok(isSeparator('-----'));
+  assert.ok(!isSeparator('TF1 HD'));
+  assert.ok(!isSeparator('13e Rue'));
+  assert.ok(!isSeparator('M6 - Le 12.45'));
 });
 
 test('qualité détectée', () => {

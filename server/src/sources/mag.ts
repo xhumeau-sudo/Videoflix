@@ -198,6 +198,7 @@ export class MagClient {
     const genreName = new Map<string, string>(genres.map((g) => [String(g.id), String(g.title)]));
     const all = await this.call({ type: 'itv', action: 'get_all_channels' });
     for (const ch of all?.data ?? []) {
+      if (!ch.cmd) continue; // intitulé de rubrique, rien à lire
       entries.push({
         name: String(ch.name), kind: 'live', url: `mag:itv:${ch.id}`, logo: ch.logo || undefined,
         group: genreName.get(String(ch.tv_genre_id)), tvgId: ch.xmltv_id || undefined, quality: detectQuality(String(ch.name)) || (ch.hd === '1' || ch.hd === 1 ? 'HD' : ''),
@@ -248,7 +249,10 @@ export class MagClient {
       disable_ad: 0, download: 0, force_ch_link_check: 0,
     });
     const cmd = String(js?.cmd ?? '').replace(/^\s*(ffmpeg|ffrt\d?|auto)\s+/i, '').trim();
-    if (!/^https?:\/\//i.test(cmd)) throw new Error('lien de lecture refusé par le portail');
+    if (!/^https?:\/\//i.test(cmd)) {
+      log.warn('Portail MAG : create_link sans adresse lisible', JSON.stringify(js ?? null).slice(0, 300));
+      throw new Error('lien de lecture refusé par le portail');
+    }
     registerSecret(cmd);
     return cmd;
   }
