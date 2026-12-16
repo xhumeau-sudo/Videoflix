@@ -366,7 +366,7 @@ function testPanel(t) {
     <div class="muted small">${t.running
       ? `En cours : ${t.done} / ${t.total} flux vérifiés (${t.dead} hors service) · encore ${dureeTexte(t.remainingSec)} environ. Vous pouvez quitter la page, le test continue sur le serveur.`
       : `${t.stopped ? 'Test arrêté' : 'Dernier test'} : ${esc(fmtDate(t.finishedAt || t.last))}${t.total ? ` · ${t.done} flux vérifiés, ${t.dead} hors service écartés` : ''}.`}
-    Les flux du NAS et du portail MAG ne sont pas sondés un par un.</div>
+    Ne sont pas testés : les fichiers du NAS (toujours disponibles) et le portail MAG (des centaines de milliers d'appels avec ta MAC risqueraient un blocage de l'abonnement).</div>
     ${t.running ? `<div class="progress"><span style="width:${pct}%"></span></div>` : ''}`;
 }
 let testTimer = null;
@@ -412,7 +412,7 @@ async function renderSources() {
     <div class="actions" style="margin-bottom:16px">
       <button class="btn primary" id="add-source">Ajouter une source</button>
       <button class="btn" id="add-suggested">Ajouter une source suggérée</button>
-      <button class="btn" id="test-streams" ${test.running ? 'disabled' : ''}>Tester les flux</button>
+      <button class="btn" id="test-streams" ${test.running ? 'disabled' : ''} title="Vérifie les listes M3U et Archive.org ; pas le NAS ni le portail MAG">Tester les flux</button>
     </div>
     <div class="panel" id="test-panel">${testPanel(test)}</div>
     ${sources.map(row).join('') || '<p class="empty">Aucune source. Commencez par « Ajouter une source suggérée ».</p>'}`;
@@ -421,7 +421,7 @@ async function renderSources() {
   view.querySelector('#add-suggested').addEventListener('click', suggestedDialog);
   view.querySelector('#test-streams').addEventListener('click', async () => {
     const t = await api('/api/streams/test', { method: 'POST', body: {} });
-    toast(t.running ? `Test des flux lancé : ${t.total} flux à vérifier, ${dureeTexte(t.remainingSec)} environ` : 'Aucun flux à tester');
+    toast(t.running ? `Test des flux lancé : ${t.total} flux à vérifier, ${dureeTexte(t.remainingSec)} environ (NAS et portail MAG non testés)` : 'Aucun flux à tester');
     watchTest();
   });
   if (test.running) watchTest();
