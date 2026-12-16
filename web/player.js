@@ -78,7 +78,8 @@ function showError(msg, kind = '') {
 function playHls(url) {
   const v = video();
   if (window.Hls && Hls.isSupported()) {
-    hls = new Hls({ enableWorker: true, lowLatencyMode: false, liveSyncDuration: BUFFER_SEC + 4, maxBufferLength: 30 });
+    hls = new Hls({ enableWorker: true, lowLatencyMode: false, liveSyncDuration: BUFFER_SEC + 4, maxBufferLength: 30,
+      manifestLoadingMaxRetry: 6, levelLoadingMaxRetry: 6, fragLoadingMaxRetry: 6 });
     // Reprise automatique (coupure du fournisseur ou NAS occupé quelques secondes) : on relance le chargement
     // au lieu d'abandonner ; message seulement après 6 essais ratés de suite.
     let retries = 0;
