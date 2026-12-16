@@ -11,7 +11,7 @@ import { proposeMac, isValidMac, MAG_MODELS, MacRefusedError, MAC_REFUSED, lastL
 import { scanLibrary, needsTranscode, getUserData, streamPath, savePosition, setPlayed, jfFetch, resolveUserId, type JellyfinConfig } from './sources/jellyfin.ts';
 import { filmAacUrl, handleProxy, handleRemux, hasFfmpeg, proxyUrl, remuxUrl } from './proxy.ts';
 import * as svc from './services.ts';
-import { activerEmulateur, arreterEmulateur, etatEmulateur, initEmulateur, MagStoppedError, priseReglages, setPriseReglages, emulateurActif } from './emulateur.ts';
+import { activerEmulateur, arreterEmulateur, etatEmulateur, initEmulateur, MagStoppedError, priseReglages, setPriseReglages, emulateurActif, signalerLecture } from './emulateur.ts';
 import { tabView, categoryView, searchView, invalidateCards, refreshFicheCards, warmCards, type SortKey } from './views.ts';
 import { itemDetail } from './detail.ts';
 import { search as tmdbSearch, setEnrichmentListener, enrichmentPending, tmdbEnabled } from './tmdb.ts';
@@ -340,9 +340,9 @@ route('GET', '/api/play/:entryId', async ({ params, query }) => {
       const link = await svc.magClient(src).createLink(e.extra as any);
       // Le lien réel s'affiche dans le lecteur (jamais dans les journaux, où il reste masqué).
       const type = streamType(link) === 'hls' ? 'hls' : streamType(link) === 'file' ? 'file' : 'ts';
-      if (type === 'file' && wantAac && hasFfmpeg()) return filmAac(link, `mag:${src.id}`, startSec, e.name, src.name);
+      if (type === 'file' && wantAac && hasFfmpeg()) return { ...filmAac(link, `mag:${src.id}`, startSec, e.name, src.name), mag: true };
       const aac = type === 'ts' && audioToAac();
-      return { url: aac ? remuxUrl(link, `mag:${src.id}`) : proxyUrl(link, `mag:${src.id}`), type, audioAac: aac, title: e.name, origin: link, source: src.name };
+      return { url: aac ? remuxUrl(link, `mag:${src.id}`) : proxyUrl(link, `mag:${src.id}`), type, audioAac: aac, title: e.name, origin: link, source: src.name, mag: true };
     } catch (err) {
       if (err instanceof MacRefusedError || err instanceof MagStoppedError) throw new HttpError(403, err.message);
       throw new HttpError(502, `Lecture impossible : ${(err as Error).message}`);
@@ -450,6 +450,8 @@ route('POST', '/api/mag/emulateur', async ({ body }) => {
   else if (b.actif === false) await arreterEmulateur();
   return etatMag();
 });
+// Le lecteur joue un flux du portail (pas en pause) : repousse l'arrêt automatique de l'émulateur.
+route('POST', '/api/mag/lecture', () => { signalerLecture(); return { ok: true }; });
 route('PUT', '/api/settings', async ({ body }) => {
   const b = await body();
   if (typeof b.tmdbKey === 'string' && !b.tmdbKey.startsWith('••••')) { db.setSetting('tmdbKey', b.tmdbKey.trim()); invalidateCards(); }

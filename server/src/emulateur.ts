@@ -11,6 +11,9 @@ import { log, registerSecret } from './log.ts';
  *   (relais fermé, ffmpeg tué). L'état confirme qu'il ne reste aucune connexion.
  * - Actif : toutes les 30 s, un ordre d'arrêt est envoyé à la prise « Box Maroc » par Maison Plaisir
  *   (POST /api/ext/prises/<id>/eteindre, clé de service), le premier dès l'activation.
+ * - Arrêt automatique après 30 min sans activité (demande de Xavier, 16/12) : l'activité, c'est une requête au portail
+ *   ou un lecteur qui joue vraiment (signal envoyé par le lecteur). Un film en pause ne compte pas, même si sa
+ *   connexion reste ouverte : il est coupé au bout de 30 min.
  */
 
 export const MAG_ARRETE = 'Émulateur MAG arrêté : activez-le dans Paramètres';
@@ -19,6 +22,7 @@ export class MagStoppedError extends Error {
 }
 
 export const PRISE_INTERVALLE_MS = 30_000;
+export const INACTIVITE_MS = 30 * 60_000;
 const PRISE_DEFAUT = { url: 'http://192.168.1.49:8080', id: 'prise-box' };
 
 let ctrl = new AbortController();
@@ -27,6 +31,10 @@ let enVol = 0;
 let refusees = 0;
 let derniereRequete: string | null = null;
 let arreteA: string | null = null;
+let arretAuto = false;
+// Dernier signe d'activité : activation, requête au portail (lien de lecture, catalogue), signal « en lecture » du lecteur.
+let derniereActivite = Date.now();
+const activite = () => { derniereActivite = Date.now(); };
 const auArret: (() => void)[] = [];
 
 export function emulateurActif(): boolean {
@@ -42,6 +50,7 @@ export async function viaPortail<T>(fn: (signal: AbortSignal) => Promise<T>): Pr
   const signal = ctrl.signal;
   enVol++;
   derniereRequete = new Date().toISOString();
+  activite();
   try {
     const r = await fn(signal);
     if (signal.aborted) throw new MagStoppedError();
@@ -51,12 +60,14 @@ export async function viaPortail<T>(fn: (signal: AbortSignal) => Promise<T>): Pr
     throw err;
   } finally {
     enVol--;
+    activite();
   }
 }
 
 /** Lecture relayée depuis le portail : `couper` est appelé à l'arrêt. Renvoie la fonction à appeler à la fin de la lecture. */
 export function suivreFlux(couper: () => void): { signal: AbortSignal; fin: () => void } {
   if (!emulateurActif()) { refusees++; throw new MagStoppedError(); }
+  // Pas compté comme activité : un direct en pause continue de recharger sa playlist par le relais.
   derniereRequete = new Date().toISOString();
   flux.add(couper);
   return { signal: ctrl.signal, fin: () => { flux.delete(couper); } };
@@ -71,6 +82,10 @@ export interface EtatEmulateur {
   derniereRequete: string | null;
   arreteA: string | null;
   refuseesDepuisArret: number;
+  /** Arrêté automatiquement faute d'activité. */
+  arretAuto: boolean;
+  /** Actif : secondes avant l'arrêt automatique si rien ne se passe. */
+  arretAutoDansSec: number | null;
   prise: EtatPrise;
 }
 
@@ -79,14 +94,17 @@ export function etatEmulateur(): EtatEmulateur {
   const connexions = flux.size + enVol;
   return {
     actif, lecturesEnCours: flux.size, requetesEnCours: enVol, connexions, coupe: !actif && connexions === 0,
-    derniereRequete, arreteA, refuseesDepuisArret: refusees, prise: { ...prise, configuree: priseConfiguree() },
+    derniereRequete, arreteA, refuseesDepuisArret: refusees, arretAuto: !actif && arretAuto,
+    arretAutoDansSec: actif ? Math.max(0, Math.ceil((derniereActivite + INACTIVITE_MS - Date.now()) / 1000)) : null,
+    prise: { ...prise, configuree: priseConfiguree() },
   };
 }
 
 /** Arrêt : plus rien ne part, tout ce qui est en cours est interrompu ; attend (5 s au plus) que tout soit fermé. */
-export async function arreterEmulateur(): Promise<EtatEmulateur> {
+export async function arreterEmulateur(auto = false): Promise<EtatEmulateur> {
   setSetting('magEmulateur', false);
   arreteA = new Date().toISOString();
+  arretAuto = auto;
   refusees = 0;
   stopPrise();
   const old = ctrl;
@@ -103,13 +121,15 @@ export async function arreterEmulateur(): Promise<EtatEmulateur> {
   const limite = Date.now() + 5000;
   while (enVol > 0 && Date.now() < limite) await new Promise((r) => setTimeout(r, 50));
   const etat = etatEmulateur();
-  log.info(`Émulateur MAG arrêté : ${coupees} lecture(s) coupée(s), ${etat.connexions} connexion(s) restante(s)`);
+  log.info(`Émulateur MAG arrêté${auto ? ' automatiquement (30 min sans activité)' : ''} : ${coupees} lecture(s) coupée(s), ${etat.connexions} connexion(s) restante(s)`);
   return etat;
 }
 
 export async function activerEmulateur(): Promise<EtatEmulateur> {
   setSetting('magEmulateur', true);
   arreteA = null;
+  arretAuto = false;
+  activite();
   log.info('Émulateur MAG activé');
   demarrerPrise();
   await eteindrePrise();
@@ -181,7 +201,8 @@ export function demarrerPrise(): void {
   if (minuterie) return;
   minuterie = setInterval(() => {
     if (!emulateurActif()) { stopPrise(); return; }
-    void eteindrePrise();
+    // L'arrêt automatique coupe l'émulateur avant tout envoi à la prise (la vraie box peut alors reprendre).
+    void verifierInactivite().then((arrete) => { if (!arrete) void eteindrePrise(); });
   }, PRISE_INTERVALLE_MS);
   minuterie.unref?.();
 }
@@ -191,9 +212,20 @@ export function stopPrise(): void {
   minuterie = null;
 }
 
+/** Le lecteur joue un flux du portail (pas en pause) : envoyé régulièrement par le lecteur. */
+export function signalerLecture(): void { if (emulateurActif()) activite(); }
+
+/** Plus de 30 min sans activité (pause comprise) : arrêt automatique, lectures ouvertes coupées. Renvoie true s'il a eu lieu. */
+export async function verifierInactivite(now = Date.now()): Promise<boolean> {
+  if (!emulateurActif() || enVol > 0) return false;
+  if (now - derniereActivite < INACTIVITE_MS) return false;
+  await arreterEmulateur(true);
+  return true;
+}
+
 /** Au démarrage du serveur : reprend l'envoi si l'émulateur était actif. */
 export function initEmulateur(): void {
   const c = priseReglages().cle;
   if (c) registerSecret(c);
-  if (emulateurActif()) { demarrerPrise(); void eteindrePrise(); }
+  if (emulateurActif()) { activite(); demarrerPrise(); void eteindrePrise(); }
 }

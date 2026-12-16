@@ -5,11 +5,12 @@ const el = () => document.getElementById('player');
 const video = () => document.getElementById('video');
 // Mémoire tampon des directs : la lecture démarre quand 10 s d'avance sont chargées.
 const BUFFER_SEC = 10;
-let hls = null, ts = null, progressTimer = null, imageTimer = null, bufferTimer = null, silenceTimer = null, current = null;
+let hls = null, ts = null, progressTimer = null, imageTimer = null, bufferTimer = null, silenceTimer = null, magTimer = null, current = null;
 
 function cleanup() {
   clearInterval(progressTimer);
   clearTimeout(silenceTimer);
+  clearInterval(magTimer);
   document.getElementById('player-seek').hidden = true;
   clearTimeout(imageTimer);
   clearTimeout(bufferTimer);
@@ -194,6 +195,12 @@ export async function play(entryId, title) {
       toast(`Reprise à ${fmtTime(info.resumeSec)} (synchronisée avec Jellyfin)`);
     }
     progressTimer = setInterval(() => report(), 15000);
+  }
+  // Portail MAG : signal « en lecture » chaque minute, jamais en pause (l'émulateur s'arrête après 30 min sans activité).
+  if (info.mag) {
+    magTimer = setInterval(() => {
+      if (current?.entryId === entryId && !v.paused && !v.ended) api('/api/mag/lecture', { method: 'POST', background: true }).catch(() => {});
+    }, 60000);
   }
   if (type === 'hls' || type === 'ts') playWhenBuffered(v, entryId);
   else v.play().catch(() => {});

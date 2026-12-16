@@ -620,13 +620,14 @@ function magStatus(e) {
     const prise = !p.configuree ? '<span class="bad">Prise Box Maroc : clé de Maison Plaisir non renseignée, aucun ordre d\'arrêt envoyé.</span>'
       : p.derniereErreur ? `<span class="bad">Prise Box Maroc : ordre d'arrêt NON accepté (${esc(p.derniereErreur)}) — ${p.echecsDeSuite} échec(s) de suite, dernier essai à ${heure(p.dernierEnvoi)}.</span>`
       : `<span class="ok">Prise Box Maroc : ordre d'arrêt accepté à ${heure(p.dernierSucces)}, renvoyé toutes les 30 s.</span>`;
-    return `<p><strong class="ok">● Émulateur actif</strong> — ${e.lecturesEnCours} lecture(s) en cours.</p><p>${prise}</p>`;
+    const auto = e.arretAutoDansSec != null ? ` Arrêt automatique dans ${Math.ceil(e.arretAutoDansSec / 60)} min sans activité.` : '';
+    return `<p><strong class="ok">● Émulateur actif</strong> — ${e.lecturesEnCours} lecture(s) en cours.${auto}</p><p>${prise}</p>`;
   }
   const coupe = e.coupe
     ? `<strong class="ok">● Émulateur arrêté — coupure vérifiée : 0 connexion au portail, 0 lecture.</strong>`
     : `<strong class="bad">● Arrêt en cours : ${e.connexions} connexion(s) encore ouverte(s)…</strong>`;
   const refus = e.refuseesDepuisArret ? ` ${e.refuseesDepuisArret} demande(s) bloquée(s) depuis l'arrêt.` : '';
-  return `<p>${coupe}</p><p class="muted small">Aucune requête ne part vers le portail.${refus}${e.arreteA ? ` Arrêté à ${heure(e.arreteA)}.` : ''}</p>`;
+  return `<p>${coupe}</p><p class="muted small">Aucune requête ne part vers le portail.${refus}${e.arreteA ? ` Arrêté ${e.arretAuto ? 'automatiquement (30 min sans activité) ' : ''}à ${heure(e.arreteA)}.` : ''}</p>`;
 }
 
 async function renderMagPanel(el) {
@@ -716,15 +717,19 @@ api('/api/update', { background: true }).then((st) => { if (st.running) watchUpd
 // Interrupteur MAG dans la barre du haut (à côté de « Mettre à jour »), demande de Xavier du 16/12
 // ---------------------------------------------------------------------------
 const magBtn = document.getElementById('mag-btn');
+let wasActive = false;
 function drawMagBtn(e) {
   if (!magBtn || !e) return;
   magBtn.dataset.actif = e.actif ? '1' : '';
   magBtn.classList.toggle('mag-on', e.actif);
   magBtn.classList.toggle('mag-warn', e.actif && !!e.prise?.derniereErreur);
+  if (magBtn.dataset.actif === '' && wasActive && e.arretAuto) toast('Émulateur MAG arrêté automatiquement après 30 min sans activité');
+  wasActive = !!e.actif;
   magBtn.textContent = e.actif ? '● MAG actif' : '○ MAG arrêté';
   magBtn.title = e.actif
     ? `Émulateur MAG actif${e.prise?.derniereErreur ? ` — prise Box Maroc : ${e.prise.derniereErreur}` : ' — prise Box Maroc coupée toutes les 30 s'}. Cliquer pour l'arrêter.`
-    : `Émulateur MAG arrêté${e.coupe ? ' — 0 connexion au portail' : ''}. Cliquer pour l'activer.`;
+    : `Émulateur MAG arrêté${e.arretAuto ? ' automatiquement (30 min sans activité)' : ''}${e.coupe ? ' — 0 connexion au portail' : ''}. Cliquer pour l'activer.`;
+  if (e.actif && e.arretAutoDansSec != null) magBtn.title += ` Arrêt automatique dans ${Math.ceil(e.arretAutoDansSec / 60)} min sans activité.`;
 }
 async function refreshMagBtn() { try { drawMagBtn(await api('/api/mag/emulateur', { background: true })); } catch { /* serveur occupé */ } }
 magBtn?.addEventListener('click', async () => {

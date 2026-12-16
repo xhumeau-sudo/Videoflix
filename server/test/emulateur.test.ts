@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { openDb, setSetting } from '../src/db.ts';
 import { MagClient } from '../src/sources/mag.ts';
 import { proxyUrl, remuxUrl, handleProxy, handleRemux, hasFfmpeg } from '../src/proxy.ts';
-import { activerEmulateur, arreterEmulateur, etatEmulateur, MagStoppedError, setPriseReglages, stopPrise } from '../src/emulateur.ts';
+import { activerEmulateur, arreterEmulateur, etatEmulateur, MagStoppedError, setPriseReglages, stopPrise, verifierInactivite, suivreFlux, signalerLecture, INACTIVITE_MS } from '../src/emulateur.ts';
 
 // Interrupteur de l'émulateur MAG (16/12) : arrêté, plus AUCUNE requête vers le portail et les lectures en cours
 // sont coupées ; actif, un ordre d'arrêt part vers la prise Box Maroc (Maison Plaisir) dès l'activation puis toutes les 30 s.
@@ -153,4 +153,29 @@ test('arrêt pendant le chargement du catalogue : jamais de liste partielle à l
   const c = new MagClient({ portal: `${url}/c/`, mac: MAC, model: 'MAG351' });
   let progres = 0;
   await assert.rejects(c.fetchCatalog({ onProgress: () => { if (progres++ === 0) void arreterEmulateur(); } }), MagStoppedError);
+});
+
+test('30 min sans activité (film en pause compris) : émulateur arrêté automatiquement, lecture ouverte coupée', async () => {
+  setPriseReglages({ url: 'http://127.0.0.1:9', cle: 'k'.repeat(40) });
+  await activerEmulateur();
+  const t0 = Date.now();
+  assert.equal(await verifierInactivite(t0 + INACTIVITE_MS - 60_000), false, 'encore actif à 29 min');
+  assert.ok(etatEmulateur().arretAutoDansSec! > 0);
+
+  // Le lecteur joue : chaque signal repousse l'arrêt.
+  signalerLecture();
+  assert.equal(await verifierInactivite(Date.now() + INACTIVITE_MS - 1000), false, 'le compteur repart du dernier signal de lecture');
+
+  // Film en pause : la connexion reste ouverte mais plus aucun signal → coupé au bout de 30 min.
+  let coupee = false;
+  suivreFlux(() => { coupee = true; });
+  assert.equal(await verifierInactivite(Date.now() + INACTIVITE_MS + 1000), true);
+  assert.equal(coupee, true, 'lecture en pause coupée');
+  const e = etatEmulateur();
+  assert.equal(e.actif, false);
+  assert.equal(e.arretAuto, true);
+  assert.equal(e.coupe, true);
+  await activerEmulateur();
+  assert.equal(etatEmulateur().arretAuto, false);
+  await arreterEmulateur();
 });
