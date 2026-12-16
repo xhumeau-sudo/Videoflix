@@ -6,11 +6,13 @@ import { stripAccents } from './normalize.ts';
  *  2. le suffixe de l'identifiant tvg-id des listes publiques (« TF1.fr ») ;
  *  3. le nom du groupe (« FRANCE HD | OTT », « SKY UK »).
  */
-export const CONTINENTS = ['Europe', 'Afrique du Nord et Moyen-Orient', 'Afrique', 'Amérique du Nord', 'Amérique latine', 'Asie', 'Océanie', 'International'] as const;
+export const CONTINENTS = ['Europe', 'Afrique', 'Asie', 'Amérique du Nord', 'Amérique du Sud', 'Océanie', 'International'] as const;
 export type Continent = typeof CONTINENTS[number];
 
-const EU: Continent = 'Europe', MENA: Continent = 'Afrique du Nord et Moyen-Orient', AF: Continent = 'Afrique',
-  NA: Continent = 'Amérique du Nord', LA: Continent = 'Amérique latine', AS: Continent = 'Asie', OC: Continent = 'Océanie', INT: Continent = 'International';
+// Vrais continents : le Maghreb et l'Égypte en Afrique, le Moyen-Orient et le « monde arabe » en Asie,
+// le Mexique, l'Amérique centrale et les Caraïbes en Amérique du Nord.
+const EU: Continent = 'Europe', AF: Continent = 'Afrique', AS: Continent = 'Asie', NA: Continent = 'Amérique du Nord',
+  SA: Continent = 'Amérique du Sud', OC: Continent = 'Océanie', INT: Continent = 'International';
 
 /** Code → [pays affiché, continent]. Codes ISO à 2 ou 3 lettres et codes maison des fournisseurs. */
 const COUNTRIES: Record<string, [string, Continent]> = {
@@ -24,21 +26,21 @@ const COUNTRIES: Record<string, [string, Continent]> = {
   si: ['Slovénie', EU], me: ['Monténégro', EU], xk: ['Kosovo', EU], ru: ['Russie', EU], ua: ['Ukraine', EU],
   by: ['Biélorussie', EU], md: ['Moldavie', EU], blt: ['Pays baltes', EU], lt: ['Lituanie', EU], lv: ['Lettonie', EU],
   ee: ['Estonie', EU], tr: ['Turquie', EU], am: ['Arménie', EU], ge: ['Géorgie', EU], az: ['Azerbaïdjan', EU], ad: ['Andorre', EU],
-  ar: ['Monde arabe', MENA], ara: ['Monde arabe', MENA], ma: ['Maroc', MENA], dz: ['Algérie', MENA], tn: ['Tunisie', MENA],
-  ly: ['Libye', MENA], eg: ['Égypte', MENA], sa: ['Arabie saoudite', MENA], ae: ['Émirats arabes unis', MENA], qa: ['Qatar', MENA],
-  kw: ['Koweït', MENA], bh: ['Bahreïn', MENA], om: ['Oman', MENA], ye: ['Yémen', MENA], iq: ['Irak', MENA], sy: ['Syrie', MENA],
-  lb: ['Liban', MENA], jo: ['Jordanie', MENA], ps: ['Palestine', MENA], il: ['Israël', MENA], ir: ['Iran', MENA], krd: ['Kurdistan', MENA],
+  ar: ['Monde arabe', AS], ara: ['Monde arabe', AS], ma: ['Maroc', AF], dz: ['Algérie', AF], tn: ['Tunisie', AF],
+  ly: ['Libye', AF], eg: ['Égypte', AF], sa: ['Arabie saoudite', AS], ae: ['Émirats arabes unis', AS], qa: ['Qatar', AS],
+  kw: ['Koweït', AS], bh: ['Bahreïn', AS], om: ['Oman', AS], ye: ['Yémen', AS], iq: ['Irak', AS], sy: ['Syrie', AS],
+  lb: ['Liban', AS], jo: ['Jordanie', AS], ps: ['Palestine', AS], il: ['Israël', AS], ir: ['Iran', AS], krd: ['Kurdistan', AS],
   af: ['Afrique', AF], sn: ['Sénégal', AF], ci: ['Côte d\'Ivoire', AF], cm: ['Cameroun', AF], cd: ['RD Congo', AF], cg: ['Congo', AF],
   ml: ['Mali', AF], bf: ['Burkina Faso', AF], ng: ['Nigeria', AF], gh: ['Ghana', AF], za: ['Afrique du Sud', AF], ke: ['Kenya', AF],
-  et: ['Éthiopie', AF], ga: ['Gabon', AF], bj: ['Bénin', AF], tg: ['Togo', AF], gn: ['Guinée', AF], mg: ['Madagascar', AF], ht: ['Haïti', LA],
+  et: ['Éthiopie', AF], ga: ['Gabon', AF], bj: ['Bénin', AF], tg: ['Togo', AF], gn: ['Guinée', AF], mg: ['Madagascar', AF], ht: ['Haïti', NA],
   us: ['États-Unis', NA], usa: ['États-Unis', NA], ca: ['Canada', NA],
-  mx: ['Mexique', LA], mex: ['Mexique', LA], arg: ['Argentine', LA], br: ['Brésil', LA], bra: ['Brésil', LA], co: ['Colombie', LA], col: ['Colombie', LA],
-  cl: ['Chili', LA], chl: ['Chili', LA], bo: ['Bolivie', LA], bol: ['Bolivie', LA], do: ['République dominicaine', LA], dom: ['République dominicaine', LA],
-  pe: ['Pérou', LA], per: ['Pérou', LA], ec: ['Équateur', LA], ecu: ['Équateur', LA], cr: ['Costa Rica', LA], cri: ['Costa Rica', LA],
-  gt: ['Guatemala', LA], gtm: ['Guatemala', LA], ve: ['Venezuela', LA], ven: ['Venezuela', LA], hn: ['Honduras', LA], hnd: ['Honduras', LA],
-  py: ['Paraguay', LA], pry: ['Paraguay', LA], uy: ['Uruguay', LA], ury: ['Uruguay', LA], sv: ['Salvador', LA], slv: ['Salvador', LA],
-  pa: ['Panama', LA], pan: ['Panama', LA], pr: ['Porto Rico', LA], pri: ['Porto Rico', LA], ni: ['Nicaragua', LA], nic: ['Nicaragua', LA],
-  cu: ['Cuba', LA], cub: ['Cuba', LA], lat: ['Amérique latine', LA],
+  mx: ['Mexique', NA], mex: ['Mexique', NA], arg: ['Argentine', SA], br: ['Brésil', SA], bra: ['Brésil', SA], co: ['Colombie', SA], col: ['Colombie', SA],
+  cl: ['Chili', SA], chl: ['Chili', SA], bo: ['Bolivie', SA], bol: ['Bolivie', SA], do: ['République dominicaine', NA], dom: ['République dominicaine', NA],
+  pe: ['Pérou', SA], per: ['Pérou', SA], ec: ['Équateur', SA], ecu: ['Équateur', SA], cr: ['Costa Rica', NA], cri: ['Costa Rica', NA],
+  gt: ['Guatemala', NA], gtm: ['Guatemala', NA], ve: ['Venezuela', SA], ven: ['Venezuela', SA], hn: ['Honduras', NA], hnd: ['Honduras', NA],
+  py: ['Paraguay', SA], pry: ['Paraguay', SA], uy: ['Uruguay', SA], ury: ['Uruguay', SA], sv: ['Salvador', NA], slv: ['Salvador', NA],
+  pa: ['Panama', NA], pan: ['Panama', NA], pr: ['Porto Rico', NA], pri: ['Porto Rico', NA], ni: ['Nicaragua', NA], nic: ['Nicaragua', NA],
+  cu: ['Cuba', NA], cub: ['Cuba', NA], lat: ['Amérique latine', SA],
   in: ['Inde', AS], pk: ['Pakistan', AS], bd: ['Bangladesh', AS], lk: ['Sri Lanka', AS], af_: ['Afghanistan', AS], cn: ['Chine', AS],
   hk: ['Hong Kong', AS], tw: ['Taïwan', AS], jp: ['Japon', AS], kr: ['Corée du Sud', AS], th: ['Thaïlande', AS], vn: ['Viêt Nam', AS],
   ph: ['Philippines', AS], id: ['Indonésie', AS], my: ['Malaisie', AS], sg: ['Singapour', AS], kz: ['Kazakhstan', AS],

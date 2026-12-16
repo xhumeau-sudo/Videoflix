@@ -144,7 +144,8 @@ test('pays et continent des chaînes : préfixe fournisseur, tvg-id, groupe', as
   const { countriesOf, countryFromName } = await import('../src/catalog/countries.ts');
   assert.equal(countryFromName('|FR| TF1 HD')?.name, 'France');
   assert.equal(countryFromName('|EX-YU| 24 KITCHEN HD')?.name, 'Balkans (ex-Yougoslavie)');
-  assert.equal(countryFromName('|ARG| A24')?.continent, 'Amérique latine');
+  assert.equal(countryFromName('|ARG| A24')?.continent, 'Amérique du Sud');
+  assert.equal(countryFromName('|MEX| Azteca')?.continent, 'Amérique du Nord');
   assert.equal(countryFromName('|AR| 2M MONDE')?.name, 'Monde arabe');
   assert.equal(countryFromName('TF1'), null);
   assert.deepEqual(countriesOf(['TF1 HD'], 'TF1.fr@SD', []).map((c) => c.name), ['France']);
