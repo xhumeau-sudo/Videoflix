@@ -1,6 +1,6 @@
 {
   "name": "videoflix",
-  "version": "0.3.12",
+  "version": "0.3.13",
   "private": true,
   "description": "Vidéoflix : TV en direct, films et séries depuis des sources légales (M3U, Jellyfin, portail MAG).",
   "type": "module",

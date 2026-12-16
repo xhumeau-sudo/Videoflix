@@ -484,8 +484,8 @@ async function sourceDialog(existing) {
   dialog.innerHTML = `<h2>${existing ? 'Modifier la source' : 'Ajouter une source'}</h2>
     <form id="f">
       ${existing ? '' : `<div class="field"><label for="type">Type</label><select id="type">
-        <option value="m3u-url">Adresse M3U/M3U8</option><option value="m3u-file">Fichier importé (M3U, Excel, CSV, liste)</option>
-        <option value="jellyfin">Bibliothèque Jellyfin (NAS)</option><option value="mag">Portail MAG (abonnement)</option></select></div>
+        <option value="m3u-url">Adresse M3U/M3U8</option><option value="jellyfin">Bibliothèque Jellyfin (NAS)</option>
+        <option value="m3u-file">Fichier importé (M3U, Excel, CSV, liste)</option><option value="mag">Portail MAG (abonnement)</option></select></div>
       <div class="field"><label for="name">Nom de la source</label><input id="name" required></div>`}
       <div data-for="m3u-url"><div class="field"><label for="url">Adresse de la playlist</label><input id="url" type="url" value="${esc(c.url || '')}" placeholder="https://…/playlist.m3u8"></div>
         <label class="check"><input type="checkbox" id="liveOnly" ${c.liveOnly ? 'checked' : ''}> Liste de chaînes : tout ranger dans TV en direct</label>

@@ -234,9 +234,17 @@ export function sortCards(cards: Card[], sort: SortKey = 'title'): Card[] {
         : byTitle(a, b));
 }
 
-function orderCategories(names: string[], kind: Kind): string[] {
-  if (kind === 'live') return [...names].sort((a, b) => (a === LIVE_DEFAULT ? 1 : b === LIVE_DEFAULT ? -1 : a.localeCompare(b, 'fr')));
-  return CATEGORY_ORDER.filter((c) => names.includes(c));
+/**
+ * Listes de choix (catégories, rubriques, continents, pays) : ordre alphabétique (demande de Xavier, 16/12),
+ * les rubriques fourre-tout (« Autres… », « International ») à la fin.
+ */
+const FOURRE_TOUT = new Set([LIVE_DEFAULT, 'International']);
+const enDernier = (n: string) => FOURRE_TOUT.has(n) || /^Autres\b/i.test(n);
+export function alpha(names: string[]): string[] {
+  return [...names].sort((a, b) => Number(enDernier(a)) - Number(enDernier(b)) || collator.compare(a, b));
+}
+function orderCategories(names: string[], _kind: Kind): string[] {
+  return alpha([...new Set(names)]);
 }
 
 /** Page d'un onglet : rangées par catégorie (les vides sont masquées) + filtres disponibles. */
@@ -270,7 +278,7 @@ function buildTab(kind: Kind, all: Card[], f: Filters, rowLimit: number) {
     filters: {
       qualities: ['4K', 'FHD', 'HD', 'SD'].filter((q) => inGeo.some((c) => c.quality === q)),
       categories: orderCategories([...new Set(inGeo.flatMap((c) => c.categories))], kind),
-      genres: kind === 'live' ? [] : [...new Set(all.flatMap((c) => c.genres))].sort((a, b) => a.localeCompare(b, 'fr')),
+      genres: kind === 'live' ? [] : alpha([...new Set(all.flatMap((c) => c.genres))]),
     },
     geo: kind === 'live' ? geoFacets(all, f) : undefined,
     steps: choiceSteps(kind, all, f),
@@ -302,12 +310,13 @@ function geoFacets(all: Card[], f: Filters) {
     return m;
   };
   const byContinent = count(all, (c) => [...new Set(c.continents)]);
-  const continents = CONTINENTS.filter((c) => byContinent.has(c)).map((name) => ({ name, count: byContinent.get(name)! }));
+  const continents = alpha(CONTINENTS.filter((c) => byContinent.has(c))).map((name) => ({ name, count: byContinent.get(name)! }));
   const inContinent = f.continent ? all.filter((c) => c.continents?.includes(f.continent!)) : [];
   // Pays du continent choisi seulement (une chaîne multi-pays n'apparaît pas sous un pays d'un autre continent).
   const byCountry = count(inContinent, (c) => c.countries);
   const countries = [...byCountry].filter(([n]) => inContinent.some((c) => c.countries?.includes(n) && countryContinent(c, n) === f.continent))
-    .map(([name, n]) => ({ name, count: n })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'fr'));
+    .map(([name, n]) => ({ name, count: n }));
+  countries.sort((a, b) => Number(enDernier(a.name)) - Number(enDernier(b.name)) || collator.compare(a.name, b.name));
   return { continents, countries, continent: f.continent ?? null, country: f.country ?? null };
 }
 function countryContinent(c: Card, country: string): string | undefined {
