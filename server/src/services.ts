@@ -188,7 +188,6 @@ export function setOnUpdated(fn: () => void): void { onUpdated = fn; }
 // Catalogue fusionné (mis en cache, reconstruit après chaque changement)
 // ---------------------------------------------------------------------------
 let catalog: { items: Item[]; byKey: Map<string, Item> } | null = null;
-let entriesById = new Map<number, Entry>();
 
 let rebuildTimer: ReturnType<typeof setTimeout> | null = null;
 let onRebuilt: (() => void) | null = null;
@@ -218,7 +217,6 @@ export function getCatalog(): { items: Item[]; byKey: Map<string, Item> } {
     const t0 = Date.now();
     const entries = db.listEnabledEntries();
     const t1 = Date.now();
-    entriesById = new Map(entries.map((e) => [e.id, e]));
     const sources = db.listSources().filter((s) => s.enabled).map((s) => ({ id: s.id, name: s.name, type: s.type }));
     const items = buildCatalog(entries, sources, db.allStreamChoices());
     catalog = { items, byKey: new Map(items.map((i) => [i.key, i])) };
@@ -228,8 +226,8 @@ export function getCatalog(): { items: Item[]; byKey: Map<string, Item> } {
 }
 
 export function entryById(id: number): Entry | undefined {
-  getCatalog();
-  return entriesById.get(id) ?? db.getEntry(id);
+  // Lu en base : le catalogue ne garde pas les 300 000+ entrées en mémoire.
+  return db.getEntry(id);
 }
 
 // ---------------------------------------------------------------------------

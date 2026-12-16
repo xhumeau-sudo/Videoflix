@@ -2,7 +2,7 @@ import type { Kind } from './types.ts';
 import type { Item } from './catalog/merge.ts';
 import { CATEGORY_ORDER, computeCategories, liveCategories, LIVE_DEFAULT } from './catalog/categories.ts';
 import { CONTINENTS, countriesOf } from './catalog/countries.ts';
-import { normalizeName, QUALITY_RANK } from './catalog/normalize.ts';
+import { normalizeName, QUALITY_RANK, stripAccents } from './catalog/normalize.ts';
 import { enqueue, lookupCached, type Meta } from './tmdb.ts';
 import { tmdbOverrideGet } from './db.ts';
 import { getCatalog } from './services.ts';
@@ -127,8 +127,16 @@ export function cardsOf(kind: Kind): Card[] {
 }
 
 export type SortKey = 'title' | 'year' | 'rating';
+// Tri rapide : un comparateur Intl réutilisé et une clé de tri calculée une fois par carte.
+const collator = new Intl.Collator('fr', { sensitivity: 'base', numeric: true });
+const sortKeys = new WeakMap<Card, string>();
+function titleKey(c: Card): string {
+  let k = sortKeys.get(c);
+  if (k === undefined) { k = stripAccents(c.title).toLowerCase(); sortKeys.set(c, k); }
+  return k;
+}
 export function sortCards(cards: Card[], sort: SortKey = 'title'): Card[] {
-  const byTitle = (a: Card, b: Card) => a.title.localeCompare(b.title, 'fr', { sensitivity: 'base', numeric: true });
+  const byTitle = (a: Card, b: Card) => { const x = titleKey(a), y = titleKey(b); return x === y ? 0 : collator.compare(x, y); };
   return [...cards].sort((a, b) =>
     sort === 'year' ? (b.year ?? 0) - (a.year ?? 0) || byTitle(a, b)
       : sort === 'rating' ? (b.rating ?? 0) - (a.rating ?? 0) || byTitle(a, b)
@@ -141,8 +149,19 @@ function orderCategories(names: string[], kind: Kind): string[] {
 }
 
 /** Page d'un onglet : rangées par catégorie (les vides sont masquées) + filtres disponibles. */
+// Pages d'onglet mises en cache tant que les cartes ne changent pas.
+const tabCache = new WeakMap<Card[], Map<string, ReturnType<typeof buildTab>>>();
 export function tabView(kind: Kind, f: Filters, rowLimit = 40) {
   const all = cardsOf(kind);
+  let m = tabCache.get(all);
+  if (!m) { m = new Map(); tabCache.set(all, m); }
+  const key = JSON.stringify([f, rowLimit]);
+  let v = m.get(key);
+  if (!v) { v = buildTab(kind, all, f, rowLimit); if (m.size > 200) m.clear(); m.set(key, v); }
+  return v;
+}
+
+function buildTab(kind: Kind, all: Card[], f: Filters, rowLimit: number) {
   const filtered = all.filter((c) => matches(c, f));
   // Rubrique choisie : une seule rangée, complète.
   if (f.category) rowLimit = Infinity;

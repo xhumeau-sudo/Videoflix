@@ -173,8 +173,11 @@ function rowToEntry(r: any): Entry {
     status: r.status as StreamStatus, checkedAt: r.checked_at, addedAt: r.added_at ?? null,
   };
 }
+/** Entrées des sources actives, pour le catalogue : « extra » (volumineux sur un portail MAG) n'est lu que pour Jellyfin. */
 export function listEnabledEntries(): Entry[] {
-  return (prep('SELECT e.* FROM entries e JOIN sources s ON s.id = e.source_id WHERE s.enabled = 1').all()).map(rowToEntry);
+  return (prep(`SELECT e.id, e.source_id, e.kind, e.name, e.url, e.tvg_id, e.grp, e.logo, e.quality, e.year, e.series_name, e.season,
+    e.episode, e.episode_title, CASE WHEN s.type = 'jellyfin' THEN e.extra END AS extra, e.status, e.checked_at, e.added_at
+    FROM entries e JOIN sources s ON s.id = e.source_id WHERE s.enabled = 1`).all()).map(rowToEntry);
 }
 export function listEntriesOfSource(sourceId: number): Entry[] {
   return (prep('SELECT * FROM entries WHERE source_id = ?').all(sourceId)).map(rowToEntry);
