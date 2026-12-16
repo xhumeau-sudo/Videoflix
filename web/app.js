@@ -77,118 +77,81 @@ function bindFilters() {
 const tabCache = (url) => { try { return JSON.parse(localStorage.getItem(`vfx:${url}`) || 'null'); } catch { return null; } };
 const saveTabCache = (url, data) => { try { localStorage.setItem(`vfx:${url}`, JSON.stringify(data)); } catch {} };
 
-// TV en direct : continent, puis pays, puis rubrique, puis qualité (choix obligatoires, dans cet ordre,
-// mémorisés). La liste des chaînes n'apparaît qu'une fois les quatre choix faits.
-const LIVE_STEPS = ['continent', 'country', 'category', 'quality'];
-const LIVE_LABELS = { continent: 'Continent', country: 'Pays', category: 'Rubrique', quality: 'Qualité' };
-const LIVE_HINTS = { continent: 'Choisis un continent.', country: 'Choisis un pays.', category: 'Choisis une rubrique.', quality: 'Choisis une qualité.' };
-function liveQuery(query) {
-  if (!LIVE_STEPS.some((k) => query.has(k))) {
-    let saved = null;
-    try { saved = JSON.parse(localStorage.getItem('vfx:live') || 'null'); } catch {}
-    for (const k of LIVE_STEPS) if (saved?.[k]) query.set(k, saved[k]);
-  }
+// Navigation par choix obligatoires, dans l'ordre (mémorisés par onglet), sans bouton « Tous » :
+// TV : continent, pays, rubrique, qualité ; Films et Séries : catégorie, qualité.
+// La liste n'apparaît qu'une fois tous les choix faits.
+const STEPS = { live: ['continent', 'country', 'category', 'quality'], movie: ['category', 'quality'], series: ['category', 'quality'] };
+const STEP_LABELS = { continent: 'Continent', country: 'Pays', category: 'Rubrique', quality: 'Qualité' };
+const STEP_HINTS = { continent: 'Choisis un continent.', country: 'Choisis un pays.', category: 'Choisis une rubrique.', quality: 'Choisis une qualité.' };
+const PAGE = 200;
+function restoreChoices(kind, query) {
+  if (STEPS[kind].some((k) => query.has(k))) return;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(`vfx:choix:${kind}`) || 'null'); } catch {}
+  for (const k of STEPS[kind]) if (saved?.[k]) query.set(k, saved[k]);
+  if (saved?.sort) query.set('sort', saved.sort);
 }
-function saveLive(choices) {
-  try { localStorage.setItem('vfx:live', JSON.stringify(choices)); } catch {}
+function stepHref(kind, key, value, choices) {
+  const q = new URLSearchParams();
+  for (const k of STEPS[kind]) { if (k === key) { q.set(k, value); break; } if (choices[k]) q.set(k, choices[k]); }
+  if (choices.sort) q.set('sort', choices.sort);
+  return `#/${KIND_TAB[kind]}?${q}`;
 }
-function liveChipRow(key, options, choices) {
-  const href = (v) => {
-    const q = new URLSearchParams();
-    for (const k of LIVE_STEPS) { if (k === key) { q.set(k, v); break; } if (choices[k]) q.set(k, choices[k]); }
-    return `#/live?${q}`;
-  };
-  return `<div class="geo-label">${LIVE_LABELS[key]}</div><div class="geo">${options.map((o) =>
-    `<a class="chip ${choices[key] === o.name ? 'active' : ''}" href="${href(o.name)}">${esc(o.name)}<span class="n">${o.count}</span></a>`).join('')}</div>`;
+function stepRow(kind, key, options, choices) {
+  const label = key === 'category' && kind !== 'live' ? 'Catégorie' : STEP_LABELS[key];
+  return `<div class="geo-label">${label}</div><div class="geo">${options.map((o) =>
+    `<a class="chip ${choices[key] === o.name ? 'active' : ''}" href="${stepHref(kind, key, o.name, choices)}">${esc(o.name)}<span class="n">${o.count}</span></a>`).join('')}</div>`;
 }
 
-async function renderLive(query) {
-  liveQuery(query);
+async function renderSteps(kind, query) {
+  restoreChoices(kind, query);
+  const steps = STEPS[kind];
+  const limit = Number(query.get('limit')) || PAGE;
   const qs = new URLSearchParams();
-  for (const k of LIVE_STEPS) if (query.get(k)) qs.set(k, query.get(k));
-  const url = `/api/tabs/live?${qs}`;
+  for (const k of [...steps, 'sort']) if (query.get(k)) qs.set(k, query.get(k));
+  if (limit !== PAGE) qs.set('limit', String(limit));
+  const url = `/api/tabs/${kind}?${qs}`;
   const draw = (data) => {
-    // Chaque choix n'est gardé que s'il existe encore et que les précédents sont faits.
-    const options = { continent: data.geo.continents, country: data.geo.countries, category: data.steps.categories, quality: data.steps.qualities };
+    const options = { continent: data.geo?.continents, country: data.geo?.countries, category: data.steps.categories, quality: data.steps.qualities };
+    // Un choix n'est gardé que s'il existe encore et que les précédents sont faits.
     const choices = {};
     let missing = null;
-    for (const k of LIVE_STEPS) {
+    for (const k of steps) {
       const v = query.get(k);
       if (!missing && v && options[k].some((o) => o.name === v)) choices[k] = v;
       else if (!missing) missing = k;
     }
-    saveLive(choices);
-    const bars = LIVE_STEPS.filter((k, i) => i === 0 || choices[LIVE_STEPS[i - 1]]).map((k) => liveChipRow(k, options[k], choices)).join('');
-    const items = !missing ? (data.rows[0]?.items ?? []) : [];
-    const where = [choices.country, choices.category, choices.quality].filter(Boolean).join(' · ');
-    view.innerHTML = `<div class="page-head"><h1>TV en direct</h1>${where ? `<span class="muted">${esc(where)}</span>` : ''}</div>
-      ${bars}
-      ${missing ? `<p class="empty">${LIVE_HINTS[missing]}</p>`
-        : `<div class="row-head"><h2>${items.length} ${items.length > 1 ? 'chaînes' : 'chaîne'}</h2></div><div class="grid live">${items.map(card).join('') || '<p class="empty">Aucune chaîne.</p>'}</div>`}`;
-    view.dataset.tab = 'live';
-  };
-  const cached = tabCache(url);
-  if (cached) draw(cached);
-  else view.innerHTML = '<div class="page-head"><h1>TV en direct</h1><span class="muted">Chargement…</span></div>';
-  const data = await api(url);
-  if (location.hash.replace(/^#\/?/, '').split('?')[0] !== 'live') return;
-  saveTabCache(url, data);
-  if (!cached || JSON.stringify(cached) !== JSON.stringify(data)) draw(data);
-}
-
-// Rangées de boutons des onglets Films et Séries.
-function chipRow(label, key, values, query, allLabel) {
-  if (!values.length) return '';
-  const { parts } = parseHash();
-  const href = (v) => {
-    const q = new URLSearchParams(query);
-    if (v) q.set(key, v); else q.delete(key);
-    const qs = q.toString();
-    return `#/${parts.map(encodeURIComponent).join('/')}${qs ? `?${qs}` : ''}`;
-  };
-  const cur = query.get(key) || '';
-  const chip = (v, text) => `<a class="chip ${cur === v ? 'active' : ''}" href="${href(v)}">${esc(text)}</a>`;
-  return `<div class="geo-label">${label}</div><div class="geo">${chip('', allLabel)}${values.map((v) => chip(v, v)).join('')}</div>`;
-}
-function chipBars(kind, data, query) {
-  return [
-    chipRow('Catégorie', 'category', data.filters.categories, query, 'Toutes les catégories'),
-    chipRow('Qualité', 'quality', data.filters.qualities, query, 'Toutes les qualités'),
-  ].join('');
-}
-
-async function renderTab(kind, query) {
-  if (kind === 'live') return renderLive(query);
-  const qs = new URLSearchParams();
-  for (const k of ['quality', 'category', 'genre']) if (query.get(k)) qs.set(k, query.get(k));
-  const url = `/api/tabs/${kind}?${qs}`;
-  const draw = (data) => {
-    const rows = data.rows.map((r) => `<section class="row">
-        <div class="row-head"><h2>${esc(r.category)}</h2>
-          <a href="#/cat/${kind}/${encodeURIComponent(r.category)}${qs.toString() ? `?${qs}` : ''}">Tout voir (${r.total})</a></div>
-        <div class="${query.get('category') ? 'grid' : 'strip'} ${kind === 'live' ? 'live' : ''}">${r.items.map(card).join('')}</div>
-      </section>`).join('');
-    const where = kind === 'live' && (query.get('country') || query.get('continent')) ? ` · ${esc(query.get('country') || query.get('continent'))}` : '';
-    view.innerHTML = `<div class="page-head"><h1>${KIND_LABEL[kind]}</h1><span class="muted">${data.total} ${kind === 'live' ? (data.total > 1 ? 'chaînes' : 'chaîne') : (data.total > 1 ? 'titres' : 'titre')}${where}</span>
+    if (kind !== 'live' && query.get('sort')) choices.sort = query.get('sort');
+    try { localStorage.setItem(`vfx:choix:${kind}`, JSON.stringify(choices)); } catch {}
+    const bars = steps.filter((k, i) => i === 0 || choices[steps[i - 1]]).map((k) => stepRow(kind, k, options[k], choices)).join('');
+    const row = !missing ? data.rows[0] : null;
+    const items = row?.items ?? [];
+    const total = row?.total ?? 0;
+    const noun = kind === 'live' ? ['chaîne', 'chaînes'] : ['titre', 'titres'];
+    const where = steps.map((k) => choices[k]).filter((v, i) => v && (kind !== 'live' || i > 0)).join(' · ');
+    const sortSel = kind !== 'live' ? `<select id="sort-select" aria-label="Trier par">${[['rating', 'note'], ['title', 'titre'], ['year', 'année']].map(([v, l]) =>
+      `<option value="${v}" ${(choices.sort || 'rating') === v ? 'selected' : ''}>Trier par ${l}</option>`).join('')}</select>` : '';
+    const more = items.length < total ? `<p><a class="btn" href="${stepHref(kind, steps[steps.length - 1], choices[steps[steps.length - 1]], choices)}&limit=${limit + PAGE}">Afficher plus (${total - items.length} restants)</a></p>` : '';
+    view.innerHTML = `<div class="page-head"><h1>${KIND_LABEL[kind]}</h1>${where ? `<span class="muted">${esc(where)}</span>` : ''}
         ${data.enriching ? `<span class="muted small">Fiches en cours de récupération (${data.enriching} restantes)…</span>` : ''}</div>
-      ${chipBars(kind, data, query)}
-      ${kind !== 'live' ? filterBar(kind, data.filters, query, { withCategory: false, withQuality: false }) : ''}
-      ${rows || `<p class="empty">Rien à afficher ici pour l'instant. Ajoutez des sources dans l'écran <a href="#/sources">Sources</a>.</p>`}`;
-    bindFilters();
+      ${bars}
+      ${missing ? `<p class="empty">${missing === 'category' && kind !== 'live' ? 'Choisis une catégorie.' : STEP_HINTS[missing]}</p>`
+        : `<div class="row-head"><h2>${total} ${total > 1 ? noun[1] : noun[0]}</h2>${sortSel}</div>
+           <div class="grid ${kind === 'live' ? 'live' : ''}">${items.map(card).join('') || `<p class="empty">Aucun ${noun[0]}.</p>`}</div>${more}`}`;
     view.dataset.tab = KIND_TAB[kind];
+    const sel = document.getElementById('sort-select');
+    if (sel) sel.addEventListener('change', () => { location.hash = stepHref(kind, steps[steps.length - 1], choices[steps[steps.length - 1]], { ...choices, sort: sel.value }); });
   };
   const cached = tabCache(url);
   if (cached) draw(cached);
   else view.innerHTML = `<div class="page-head"><h1>${KIND_LABEL[kind]}</h1><span class="muted">Chargement…</span></div>`;
   const data = await api(url);
-  if (location.hash.replace(/^#\/?/, '').split('?')[0] !== KIND_TAB[kind]) return; // écran changé entre-temps
-  saveTabCache(url, data);
-  if (!cached || JSON.stringify(cached) !== JSON.stringify(data)) {
-    const y = window.scrollY;
-    draw(data);
-    if (cached) window.scrollTo(0, y);
-  }
+  if (location.hash.replace(/^#\/?/, '').split('?')[0] !== KIND_TAB[kind]) return;
+  if (JSON.stringify(data).length < 400000) saveTabCache(url, data);
+  if (!cached || JSON.stringify(cached) !== JSON.stringify(data)) draw(data);
 }
+
+function renderTab(kind, query) { return renderSteps(kind, query); }
 
 async function renderCategory(kind, name, query) {
   const qs = new URLSearchParams();

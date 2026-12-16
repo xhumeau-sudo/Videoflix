@@ -219,10 +219,16 @@ function kindParam(s: string): Kind {
 }
 function filters(q: URLSearchParams) {
   return { quality: q.get('quality') || undefined, category: q.get('category') || undefined, genre: q.get('genre') || undefined, q: q.get('q') || undefined,
-    continent: q.get('continent') || undefined, country: q.get('country') || undefined };
+    continent: q.get('continent') || undefined, country: q.get('country') || undefined,
+    sort: (['title', 'year', 'rating'].includes(q.get('sort') || '') ? q.get('sort') : undefined) as SortKey | undefined };
 }
 
-route('GET', '/api/tabs/:kind', ({ params, query }) => ({ ...tabView(kindParam(params[0]), filters(query)), enriching: enrichmentPending() }));
+route('GET', '/api/tabs/:kind', ({ params, query }) => {
+  const f = filters(query);
+  // Liste d'une catégorie : par pages (« Afficher plus »), 40 par rangée sinon.
+  const limit = f.category ? Math.min(Math.max(Number(query.get('limit')) || 200, 1), 100000) : 40;
+  return { ...tabView(kindParam(params[0]), f, limit), enriching: enrichmentPending() };
+});
 route('GET', '/api/tabs/:kind/category/:name', ({ params, query }) => {
   const sort = (['title', 'year', 'rating'].includes(query.get('sort') || '') ? query.get('sort') : 'title') as SortKey;
   return categoryView(kindParam(params[0]), params[1], filters(query), sort);

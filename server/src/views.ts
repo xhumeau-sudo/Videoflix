@@ -71,13 +71,14 @@ export function toCard(item: Item): Card {
   };
 }
 
-export interface Filters { quality?: string; category?: string; genre?: string; q?: string; continent?: string; country?: string }
+export interface Filters { quality?: string; category?: string; genre?: string; q?: string; continent?: string; country?: string; sort?: SortKey }
 
 export const NO_QUALITY = 'Autres / NA';
+export const ALL_QUALITIES = 'Toutes';
 function matches(card: Card, f: Filters): boolean {
   if (f.continent && !card.continents?.includes(f.continent)) return false;
   if (f.country && !card.countries?.includes(f.country)) return false;
-  if (f.quality && (f.quality === NO_QUALITY ? !!card.quality : card.quality !== f.quality)) return false;
+  if (f.quality && f.quality !== ALL_QUALITIES && (f.quality === NO_QUALITY ? !!card.quality : card.quality !== f.quality)) return false;
   if (f.category && !card.categories.includes(f.category)) return false;
   if (f.genre && !card.genres.includes(f.genre)) return false;
   if (f.q) {
@@ -165,12 +166,12 @@ export function tabView(kind: Kind, f: Filters, rowLimit = 40) {
 function buildTab(kind: Kind, all: Card[], f: Filters, rowLimit: number) {
   const filtered = all.filter((c) => matches(c, f));
   // Rubrique choisie : une seule rangée, complète.
-  if (f.category) rowLimit = Infinity;
+  // Catégorie choisie : une seule rangée, triée comme demandé (le nombre affiché est fixé par l'appelant).
   const catNames = f.category ? new Set([f.category]) : new Set(filtered.flatMap((c) => c.categories));
   // Rubriques et qualités proposées : celles du pays ou continent choisi.
   const inGeo = all.filter((c) => matches(c, { continent: f.continent, country: f.country }));
   const rows = orderCategories([...catNames], kind).map((cat) => {
-    const inCat = sortCards(filtered.filter((c) => c.categories.includes(cat)), kind === 'live' ? 'title' : 'rating');
+    const inCat = sortCards(filtered.filter((c) => c.categories.includes(cat)), f.sort ?? (kind === 'live' ? 'title' : 'rating'));
     return { category: cat, total: inCat.length, items: inCat.slice(0, rowLimit) };
   }).filter((r) => r.total > 0);
   return {
@@ -183,20 +184,24 @@ function buildTab(kind: Kind, all: Card[], f: Filters, rowLimit: number) {
       genres: kind === 'live' ? [] : [...new Set(all.flatMap((c) => c.genres))].sort((a, b) => a.localeCompare(b, 'fr')),
     },
     geo: kind === 'live' ? geoFacets(all, f) : undefined,
-    steps: kind === 'live' ? liveSteps(all, f) : undefined,
+    steps: choiceSteps(kind, all, f),
   };
 }
 
-/** TV en direct, choix pas à pas : rubriques du pays choisi, puis qualités de la rubrique choisie (avec nombres). */
-function liveSteps(all: Card[], f: Filters) {
-  const inCountry = f.country ? all.filter((c) => matches(c, { continent: f.continent, country: f.country })) : [];
+/**
+ * Choix pas à pas (avec nombres) : rubriques ou catégories (du pays choisi pour la TV), puis qualités
+ * de la rubrique choisie.
+ */
+function choiceSteps(kind: Kind, all: Card[], f: Filters) {
+  const inCountry = kind !== 'live' ? all : f.country ? all.filter((c) => matches(c, { continent: f.continent, country: f.country })) : [];
   const cats = new Map<string, number>();
   for (const c of inCountry) for (const k of c.categories) cats.set(k, (cats.get(k) ?? 0) + 1);
-  const categories = orderCategories([...cats.keys()], 'live').map((name) => ({ name, count: cats.get(name)! }));
+  const categories = orderCategories([...cats.keys()], kind).map((name) => ({ name, count: cats.get(name)! }));
   const inCat = f.category ? inCountry.filter((c) => c.categories.includes(f.category!)) : [];
   const q = new Map<string, number>();
   for (const c of inCat) { const k = c.quality || NO_QUALITY; q.set(k, (q.get(k) ?? 0) + 1); }
   const qualities = ['4K', 'FHD', 'HD', 'SD', NO_QUALITY].filter((k) => q.has(k)).map((name) => ({ name, count: q.get(name)! }));
+  if (inCat.length) qualities.unshift({ name: ALL_QUALITIES, count: inCat.length });
   return { categories, qualities };
 }
 
