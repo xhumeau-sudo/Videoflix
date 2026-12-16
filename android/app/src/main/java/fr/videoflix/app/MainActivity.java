@@ -432,6 +432,12 @@ public class MainActivity extends Activity {
             + "VideoflixAndroid.lecture(!!(v&&!v.paused&&!v.ended));}"
             + "document.addEventListener('touchstart',function(e){var a=document.activeElement;"
             + "if(a&&/^(INPUT|TEXTAREA)$/.test(a.tagName)&&!e.target.closest('input,textarea,select,label'))a.blur();},{capture:true,passive:true});"
+            + "var vue=document.getElementById('view'),fin;function charge(c){de.classList.toggle('vfx-charge',c);"
+            + "if(!c)document.querySelectorAll('.vfx-ouvre').forEach(function(x){x.classList.remove('vfx-ouvre');});}"
+            + "document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href^=\"#/\"]');"
+            + "if(!a||a.getAttribute('href')===location.hash)return;if(a.classList.contains('card'))a.classList.add('vfx-ouvre');"
+            + "charge(true);clearTimeout(fin);fin=setTimeout(function(){charge(false);},20000);},true);"
+            + "if(vue)new MutationObserver(function(){clearTimeout(fin);charge(false);}).observe(vue,{childList:true});"
             + "['play','playing','pause','ended','emptied'].forEach(function(n){document.addEventListener(n,suivi,true);});"
             + "})();";
 
