@@ -95,7 +95,7 @@ export function cleanTitle(name: string): string {
 export function isSeparator(name: string): boolean {
   const n = name.trim();
   if (!n) return true;
-  if (/[★☆●•◆◇■□▶►✦✪✯✰]/.test(n)) return true;
-  if (/(?:#{3,}|={3,}|-{4,}|\*{3,}|_{4,}|~{3,}|\.{5,})/.test(n)) return true;
+  if (/[★☆●•◆◇■□▶►✦✪✯✰♠♣♥♦♤♧♡♢]/.test(n)) return true;
+  if (/(?:#{3,}|={3,}|-{3,}|\*{3,}|_{4,}|~{3,}|\.{5,})/.test(n)) return true;
   return !/[\p{L}\p{N}]/u.test(n);
 }

@@ -77,47 +77,90 @@ function bindFilters() {
 const tabCache = (url) => { try { return JSON.parse(localStorage.getItem(`vfx:${url}`) || 'null'); } catch { return null; } };
 const saveTabCache = (url, data) => { try { localStorage.setItem(`vfx:${url}`, JSON.stringify(data)); } catch {} };
 
-// TV en direct : continent, puis pays (choix mémorisés), puis rubriques.
-const GEO_KEYS = ['continent', 'country'];
-function geoQuery(query) {
-  if (!query.has('continent')) {
+// TV en direct : continent, puis pays, puis rubrique, puis qualité (choix obligatoires, dans cet ordre,
+// mémorisés). La liste des chaînes n'apparaît qu'une fois les quatre choix faits.
+const LIVE_STEPS = ['continent', 'country', 'category', 'quality'];
+const LIVE_LABELS = { continent: 'Continent', country: 'Pays', category: 'Rubrique', quality: 'Qualité' };
+const LIVE_HINTS = { continent: 'Choisis un continent.', country: 'Choisis un pays.', category: 'Choisis une rubrique.', quality: 'Choisis une qualité.' };
+function liveQuery(query) {
+  if (!LIVE_STEPS.some((k) => query.has(k))) {
     let saved = null;
-    try { saved = JSON.parse(localStorage.getItem('vfx:geo') || 'null'); } catch {}
-    const g = saved || { continent: 'Europe', country: 'France' };
-    if (g.continent) query.set('continent', g.continent);
-    if (g.country) query.set('country', g.country);
+    try { saved = JSON.parse(localStorage.getItem('vfx:live') || 'null'); } catch {}
+    for (const k of LIVE_STEPS) if (saved?.[k]) query.set(k, saved[k]);
   }
-  try { localStorage.setItem('vfx:geo', JSON.stringify({ continent: query.get('continent') || '', country: query.get('country') || '' })); } catch {}
 }
-// Rangées de boutons : chaque choix garde les autres et propose toujours « Tous / Toutes ».
-function chipRow(label, key, values, query, allLabel, { reset = [] } = {}) {
+function saveLive(choices) {
+  try { localStorage.setItem('vfx:live', JSON.stringify(choices)); } catch {}
+}
+function liveChipRow(key, options, choices) {
+  const href = (v) => {
+    const q = new URLSearchParams();
+    for (const k of LIVE_STEPS) { if (k === key) { q.set(k, v); break; } if (choices[k]) q.set(k, choices[k]); }
+    return `#/live?${q}`;
+  };
+  return `<div class="geo-label">${LIVE_LABELS[key]}</div><div class="geo">${options.map((o) =>
+    `<a class="chip ${choices[key] === o.name ? 'active' : ''}" href="${href(o.name)}">${esc(o.name)}<span class="n">${o.count}</span></a>`).join('')}</div>`;
+}
+
+async function renderLive(query) {
+  liveQuery(query);
+  const qs = new URLSearchParams();
+  for (const k of LIVE_STEPS) if (query.get(k)) qs.set(k, query.get(k));
+  const url = `/api/tabs/live?${qs}`;
+  const draw = (data) => {
+    // Chaque choix n'est gardé que s'il existe encore et que les précédents sont faits.
+    const options = { continent: data.geo.continents, country: data.geo.countries, category: data.steps.categories, quality: data.steps.qualities };
+    const choices = {};
+    let missing = null;
+    for (const k of LIVE_STEPS) {
+      const v = query.get(k);
+      if (!missing && v && options[k].some((o) => o.name === v)) choices[k] = v;
+      else if (!missing) missing = k;
+    }
+    saveLive(choices);
+    const bars = LIVE_STEPS.filter((k, i) => i === 0 || choices[LIVE_STEPS[i - 1]]).map((k) => liveChipRow(k, options[k], choices)).join('');
+    const items = !missing ? (data.rows[0]?.items ?? []) : [];
+    const where = [choices.country, choices.category, choices.quality].filter(Boolean).join(' · ');
+    view.innerHTML = `<div class="page-head"><h1>TV en direct</h1>${where ? `<span class="muted">${esc(where)}</span>` : ''}</div>
+      ${bars}
+      ${missing ? `<p class="empty">${LIVE_HINTS[missing]}</p>`
+        : `<div class="row-head"><h2>${items.length} ${items.length > 1 ? 'chaînes' : 'chaîne'}</h2></div><div class="grid live">${items.map(card).join('') || '<p class="empty">Aucune chaîne.</p>'}</div>`}`;
+    view.dataset.tab = 'live';
+  };
+  const cached = tabCache(url);
+  if (cached) draw(cached);
+  else view.innerHTML = '<div class="page-head"><h1>TV en direct</h1><span class="muted">Chargement…</span></div>';
+  const data = await api(url);
+  if (location.hash.replace(/^#\/?/, '').split('?')[0] !== 'live') return;
+  saveTabCache(url, data);
+  if (!cached || JSON.stringify(cached) !== JSON.stringify(data)) draw(data);
+}
+
+// Rangées de boutons des onglets Films et Séries.
+function chipRow(label, key, values, query, allLabel) {
   if (!values.length) return '';
   const { parts } = parseHash();
   const href = (v) => {
     const q = new URLSearchParams(query);
-    if (v) q.set(key, v); else if (key === 'continent') q.set(key, ''); else q.delete(key);
-    for (const r of reset) q.delete(r);
+    if (v) q.set(key, v); else q.delete(key);
     const qs = q.toString();
     return `#/${parts.map(encodeURIComponent).join('/')}${qs ? `?${qs}` : ''}`;
   };
   const cur = query.get(key) || '';
-  const chip = (v, text, n) => `<a class="chip ${cur === v ? 'active' : ''}" href="${href(v)}">${esc(text)}${n != null ? `<span class="n">${n}</span>` : ''}</a>`;
-  return `<div class="geo-label">${label}</div><div class="geo">${chip('', allLabel)}${values.map((v) => typeof v === 'string' ? chip(v, v) : chip(v.name, v.name, v.count)).join('')}</div>`;
+  const chip = (v, text) => `<a class="chip ${cur === v ? 'active' : ''}" href="${href(v)}">${esc(text)}</a>`;
+  return `<div class="geo-label">${label}</div><div class="geo">${chip('', allLabel)}${values.map((v) => chip(v, v)).join('')}</div>`;
 }
 function chipBars(kind, data, query) {
-  const g = data.geo;
   return [
-    g ? chipRow('Continent', 'continent', g.continents, query, 'Tous les continents', { reset: ['country', 'category'] }) : '',
-    g && g.continent ? chipRow('Pays', 'country', g.countries, query, 'Tous les pays', { reset: ['category'] }) : '',
-    chipRow(kind === 'live' ? 'Rubrique' : 'Catégorie', 'category', data.filters.categories, query, kind === 'live' ? 'Toutes les rubriques' : 'Toutes les catégories'),
+    chipRow('Catégorie', 'category', data.filters.categories, query, 'Toutes les catégories'),
     chipRow('Qualité', 'quality', data.filters.qualities, query, 'Toutes les qualités'),
   ].join('');
 }
 
 async function renderTab(kind, query) {
-  if (kind === 'live') geoQuery(query);
+  if (kind === 'live') return renderLive(query);
   const qs = new URLSearchParams();
-  for (const k of ['quality', 'category', 'genre', ...(kind === 'live' ? GEO_KEYS : [])]) if (query.get(k)) qs.set(k, query.get(k));
+  for (const k of ['quality', 'category', 'genre']) if (query.get(k)) qs.set(k, query.get(k));
   const url = `/api/tabs/${kind}?${qs}`;
   const draw = (data) => {
     const rows = data.rows.map((r) => `<section class="row">

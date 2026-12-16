@@ -73,10 +73,11 @@ export function toCard(item: Item): Card {
 
 export interface Filters { quality?: string; category?: string; genre?: string; q?: string; continent?: string; country?: string }
 
+export const NO_QUALITY = 'Autres / NA';
 function matches(card: Card, f: Filters): boolean {
   if (f.continent && !card.continents?.includes(f.continent)) return false;
   if (f.country && !card.countries?.includes(f.country)) return false;
-  if (f.quality && card.quality !== f.quality) return false;
+  if (f.quality && (f.quality === NO_QUALITY ? !!card.quality : card.quality !== f.quality)) return false;
   if (f.category && !card.categories.includes(f.category)) return false;
   if (f.genre && !card.genres.includes(f.genre)) return false;
   if (f.q) {
@@ -182,7 +183,21 @@ function buildTab(kind: Kind, all: Card[], f: Filters, rowLimit: number) {
       genres: kind === 'live' ? [] : [...new Set(all.flatMap((c) => c.genres))].sort((a, b) => a.localeCompare(b, 'fr')),
     },
     geo: kind === 'live' ? geoFacets(all, f) : undefined,
+    steps: kind === 'live' ? liveSteps(all, f) : undefined,
   };
+}
+
+/** TV en direct, choix pas à pas : rubriques du pays choisi, puis qualités de la rubrique choisie (avec nombres). */
+function liveSteps(all: Card[], f: Filters) {
+  const inCountry = f.country ? all.filter((c) => matches(c, { continent: f.continent, country: f.country })) : [];
+  const cats = new Map<string, number>();
+  for (const c of inCountry) for (const k of c.categories) cats.set(k, (cats.get(k) ?? 0) + 1);
+  const categories = orderCategories([...cats.keys()], 'live').map((name) => ({ name, count: cats.get(name)! }));
+  const inCat = f.category ? inCountry.filter((c) => c.categories.includes(f.category!)) : [];
+  const q = new Map<string, number>();
+  for (const c of inCat) { const k = c.quality || NO_QUALITY; q.set(k, (q.get(k) ?? 0) + 1); }
+  const qualities = ['4K', 'FHD', 'HD', 'SD', NO_QUALITY].filter((k) => q.has(k)).map((name) => ({ name, count: q.get(name)! }));
+  return { categories, qualities };
 }
 
 /** Continents puis pays (avec nombre de chaînes) pour la navigation de la TV en direct. */

@@ -164,3 +164,12 @@ test('rubriques des chaînes et catégories des films selon la rubrique du fourn
   assert.deepEqual(computeCategories({ kind: 'movie', groups: ['|FR| DOCUMENTAIRE'], genreIds: [35] }), ['Comédie']);
   assert.deepEqual(computeCategories({ kind: 'movie', groups: ['|FR| FILMS 80\'s'], isNew: true }), ['Nouveautés', 'Autres']);
 });
+
+test('séparateurs décorés et faux « adultes »', async () => {
+  const { liveCategories } = await import('../src/catalog/categories.ts');
+  assert.ok(isSeparator('♠♦♣---|XX| CH.ADULTES |XX|---♠♦♣'));
+  assert.ok(!isSeparator('|FR| TF1 HD'));
+  assert.ok(!liveCategories('USA | OTT', ['|US| ADULT SWIM']).includes('Adultes'));
+  assert.ok(!liveCategories('USA | OTT', ['|US| MUSIC CHOICE VIDEO ADULT ALTERNATIVE']).includes('Adultes'));
+  assert.ok(liveCategories('XXX | OTT', ['|FR| DORCEL TV']).includes('Adultes'));
+});

@@ -87,7 +87,8 @@ const LIVE_KEYWORDS: [RegExp, string][] = [
   [/docu|discovery|national geographic|nat ?geo|histoire|history|planete|ushuaia|animaux|animal|science|\bwild\b|\bnature\b|\bviasat (?:explore|history|nature)/, 'Documentaire'],
   [/quran|coran|islam|iqraa|\bgod\b|church|catholic|ktotv|\bemci\b|religio|bible|\bdaystar\b/, 'Religion'],
   [/cuisine|kitchen|\bfood\b|gastronom|cook/, 'Cuisine'],
-  [/\bxxx\b|adult|\bdorcel\b|\bhustler\b|\bbrazzers\b|\bplayboy\b/, 'Adultes'],
+  // « Adult Swim » (dessins animés) et « Adult Alternative » (musique) ne sont pas des chaînes pour adultes.
+  [/\bxxx\b|\badult(?:es|s)?\b(?! swim| alternative| contemporary)|\b18 ?\+|\+ ?18\b|porn|\bdorcel\b|\bhustler\b|\bbrazzers\b|\bplayboy\b|\bredlight\b|\bvivid\b/, 'Adultes'],
 ];
 
 const LIVE_GROUP_FR: Record<string, string> = {
