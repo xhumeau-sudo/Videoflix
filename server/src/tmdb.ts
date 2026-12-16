@@ -121,9 +121,10 @@ export async function season(tvId: number, n: number): Promise<SeasonMeta> {
   return m;
 }
 
-/** File d'enrichissement en tâche de fond (3 requêtes en parallèle, nouveautés en tête de file). */
+/** File d'enrichissement en tâche de fond (2 requêtes en parallèle, nouveautés en tête de file). */
 const queue: { itemKey: string; mediaType: 'movie' | 'tv'; title: string; year?: number }[] = [];
 const queued = new Set<string>();
+const urgent: typeof queue = [];   // nouveautés, servies en premier
 let workers = 0;
 const WORKERS = 2;
 let done = 0;
@@ -132,32 +133,32 @@ let onDone: (() => void) | null = null;
 export function setEnrichmentListener(fn: () => void): void { onDone = fn; }
 
 export function enqueue(itemKey: string, mediaType: 'movie' | 'tv', title: string, year?: number, priority = false): void {
-  if (!tmdbEnabled()) return;
-  if (queued.has(itemKey)) {
-    if (!priority) return;
-    const i = queue.findIndex((j) => j.itemKey === itemKey);
-    if (i <= 0) return;
-    queue.unshift(...queue.splice(i, 1));
-    return;
-  }
+  // Ajout en O(1) : des dizaines de milliers de titres passent ici à chaque préparation des cartes.
+  if (!tmdbEnabled() || queued.has(itemKey)) return;
   queued.add(itemKey);
-  const job = { itemKey, mediaType, title, year };
-  if (priority) queue.unshift(job); else queue.push(job);
-  while (workers < WORKERS) { workers++; void drain(); }
+  (priority ? urgent : queue).push({ itemKey, mediaType, title, year });
+  // Un travailleur de plus au plus par ajout (un « while » ici bouclait sans fin : un travailleur
+  // sans travail s'arrête aussitôt et libère sa place).
+  if (workers < WORKERS) { workers++; void drain(); }
 }
 
-export function enrichmentPending(): number { return queue.length; }
+export function enrichmentPending(): number { return queue.length - head + urgent.length; }
 
+let head = 0; // position de lecture dans queue, partagée par les travailleurs
 async function drain(): Promise<void> {
-  while (queue.length) {
-    const job = queue.shift()!;
+  while (urgent.length || head < queue.length) {
+    const job = urgent.length ? urgent.shift()! : queue[head++];
+    // Libère de temps en temps la partie déjà traitée de la file (shift() sur 60 000 éléments est lent).
+    if (head > 5000) { queue.splice(0, head); head = 0; }
     try {
       await lookup(job.itemKey, job.mediaType, job.title, job.year);
     } catch (err) {
       log.warn('TMDB :', job.title, String(err));
       if (/clé TMDB absente|HTTP 401/.test(String(err))) {
-        for (const j of queue) queued.delete(j.itemKey);
+        queued.clear();
         queue.length = 0;
+        head = 0;
+        urgent.length = 0;
         break;
       }
     } finally {

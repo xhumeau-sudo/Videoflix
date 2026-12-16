@@ -38,3 +38,15 @@ test('mise à jour différentielle : nouveautés datées, rien supprimé pendant
   assert.deepEqual(rows.map((r) => r.url).sort(), ['http://y/a', 'http://y/c', 'http://y/d']);
   assert.ok(rows.find((r) => r.url === 'http://y/d')!.addedAt);
 });
+
+test('file des fiches TMDB : un ajout rend la main tout de suite (pas de boucle sans fin)', async () => {
+  const { enqueue, enrichmentPending } = await import('../src/tmdb.ts');
+  db.setSetting('tmdbKey', 'cle-de-test');
+  const t = Date.now();
+  enqueue('movie:a', 'movie', 'Film A');
+  enqueue('movie:b', 'movie', 'Film B', 2000, true);
+  for (let i = 0; i < 2000; i++) enqueue(`movie:${i}`, 'movie', `Film ${i}`);
+  assert.ok(Date.now() - t < 1000);
+  assert.ok(enrichmentPending() > 1000);
+  db.setSetting('tmdbKey', '');
+});

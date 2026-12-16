@@ -46,6 +46,12 @@ export function openDb(file: string): DatabaseSync {
   // Migration : date d'arrivée d'un flux (rangée « Nouveautés »). NULL = chargé avec la source.
   const cols = (prep('PRAGMA table_info(entries)').all() as any[]).map((c) => c.name);
   if (!cols.includes('added_at')) db.exec('ALTER TABLE entries ADD COLUMN added_at TEXT');
+  // 0.3.0 → 0.3.2 marquait à tort comme nouveautés les sources déjà chargées avant la mise à jour.
+  if (!getSetting<boolean>('addedAtFixed', false)) {
+    db.exec('UPDATE entries SET added_at = NULL');
+    for (const r of prep('SELECT DISTINCT source_id FROM entries').all() as any[]) setSetting(`loaded:${r.source_id}`, true);
+    setSetting('addedAtFixed', true);
+  }
   return db;
 }
 
