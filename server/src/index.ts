@@ -433,6 +433,8 @@ function publicSettings() {
     autoRefreshHours: db.getSetting('autoRefreshHours', 12),
     testAfterRefresh: db.getSetting('testAfterRefresh', true),
     useProxy: db.getSetting('useProxy', true),
+    tvContinent: String(db.getSetting('tvContinent', '') || ''),
+    tvCountry: String(db.getSetting('tvCountry', '') || ''),
   };
 }
 route('GET', '/api/settings', publicSettings);
@@ -460,6 +462,9 @@ route('PUT', '/api/settings', async ({ body }) => {
   if (b.testAfterRefresh !== undefined) db.setSetting('testAfterRefresh', !!b.testAfterRefresh);
   if (b.useProxy !== undefined) db.setSetting('useProxy', !!b.useProxy);
   if (b.audioToAac !== undefined) db.setSetting('audioToAac', !!b.audioToAac);
+  // TV en direct : continent et pays choisis une fois pour toutes dans Paramètres ('' = choisir dans l'onglet).
+  if (typeof b.tvContinent === 'string') db.setSetting('tvContinent', b.tvContinent.trim().slice(0, 80));
+  if (typeof b.tvCountry === 'string') db.setSetting('tvCountry', b.tvCountry.trim().slice(0, 80));
   return publicSettings();
 });
 
