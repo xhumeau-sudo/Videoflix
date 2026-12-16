@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync, unlinkSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync, unlinkSync } from 'node:fs';
 import { extname, join, normalize, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as db from './db.ts';
@@ -328,9 +328,12 @@ route('POST', '/api/streams/test', async ({ body }) => {
 });
 route('GET', '/api/streams/test', () => ({ ...svc.testStatus(), last: db.getSetting('lastStreamTest', null) }));
 
+const VERSION = (() => { try { return JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version as string; } catch { return '?'; } })();
+
 function publicSettings() {
   const k = String(db.getSetting('tmdbKey', '') || '');
   return {
+    version: VERSION,
     tmdbKeySet: k.length > 0,
     tmdbKeyHint: k ? '••••' + k.slice(-4) : '',
     autoTestHours: db.getSetting('autoTestHours', 24),
@@ -440,7 +443,7 @@ async function scheduler(): Promise<void> {
 }
 
 if (process.env.VIDEOFLIX_NO_LISTEN !== '1') {
-  server.listen(PORT, () => log.info(`Vidéoflix prêt sur http://localhost:${PORT}`));
+  server.listen(PORT, () => log.info(`Vidéoflix ${VERSION} prêt sur http://localhost:${PORT}`));
   setTimeout(() => void scheduler().catch((e) => log.warn('Tâches automatiques :', String(e))), 5000);
   setInterval(() => void scheduler().catch((e) => log.warn('Tâches automatiques :', String(e))), 15 * 60 * 1000);
 }

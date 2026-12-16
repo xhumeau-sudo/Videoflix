@@ -410,7 +410,8 @@ async function renderSettings() {
       <h2>Lecture</h2>
       <label class="check"><input type="checkbox" id="proxy" ${s.useProxy ? 'checked' : ''}> Faire passer les flux publics par le serveur Vidéoflix (évite les blocages du navigateur)</label>
       <div class="actions"><button class="btn primary">Enregistrer</button></div>
-    </form>`;
+    </form>
+    <p class="muted small">Vidéoflix version ${esc(s.version)}</p>`;
   const $ = (id) => view.querySelector(`#${id}`);
   $('f').onsubmit = async (e) => {
     e.preventDefault();
