@@ -49,8 +49,27 @@ function playWhenBuffered(v, entryId) {
   tick();
 }
 
-function showError(msg) {
+// L'image avance : un message d'erreur affiché plus tôt (coupure passagère, reconnexion) ne veut plus rien dire.
+let lastProgress = 0;
+let lastTime = -1;
+function watchProgress(v) {
+  v.addEventListener('timeupdate', () => {
+    if (v.currentTime === lastTime) return;
+    lastTime = v.currentTime;
+    lastProgress = Date.now();
+    const p = document.getElementById('player-error');
+    if (!p.hidden && !p.dataset.buffering && p.dataset.kind === 'flux') showError('');
+  });
+}
+/** Erreur de flux : ignorée tant que l'image avance (erreurs passagères des lecteurs HLS / MPEG-TS). */
+function streamError() {
+  if (Date.now() - lastProgress < 4000) return;
+  showError('Ce flux ne répond pas. Essayez un autre flux depuis la fiche.', 'flux');
+}
+
+function showError(msg, kind = '') {
   const p = document.getElementById('player-error');
+  p.dataset.kind = kind;
   delete p.dataset.buffering;
   p.textContent = msg;
   p.hidden = !msg;
@@ -60,7 +79,7 @@ function playHls(url) {
   const v = video();
   if (window.Hls && Hls.isSupported()) {
     hls = new Hls({ enableWorker: true, lowLatencyMode: false, liveSyncDuration: BUFFER_SEC + 4, maxBufferLength: 30 });
-    hls.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal) showError('Ce flux ne répond pas. Essayez un autre flux depuis la fiche.'); });
+    hls.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal) streamError(); });
     hls.loadSource(url);
     hls.attachMedia(v);
   } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
@@ -73,7 +92,7 @@ function playTs(url) {
   if (!window.mpegts || !mpegts.isSupported()) return false;
   // Pas de rattrapage du direct : on garde la mémoire tampon pour absorber les à-coups du fournisseur.
   ts = mpegts.createPlayer({ type: 'mpegts', isLive: true, url }, { enableStashBuffer: true, liveBufferLatencyChasing: false, lazyLoad: false });
-  ts.on(mpegts.Events.ERROR, () => showError('Ce flux ne répond pas. Essayez un autre flux depuis la fiche.'));
+  ts.on(mpegts.Events.ERROR, () => streamError());
   ts.attachMediaElement(video());
   ts.load();
   return true;
@@ -118,11 +137,13 @@ export async function play(entryId, title) {
   const FORMAT = { hls: 'HLS (m3u8)', ts: 'MPEG-TS', file: 'Fichier vidéo' };
   document.getElementById('player-origin').textContent = [info.source, (FORMAT[type] || type) + (info.audioAac ? ' (son converti en AAC)' : ''), info.origin].filter(Boolean).join(' · ');
   const v = video();
+  lastProgress = 0; lastTime = -1;
+  if (!v.dataset.watched) { v.dataset.watched = '1'; watchProgress(v); }
   let started = false;
   if (type === 'hls') started = playHls(info.url);
   else if (type === 'ts') started = playTs(info.url);
   if (!started) v.src = info.url;
-  v.onerror = () => showError('Lecture impossible dans ce navigateur. Essayez un autre flux depuis la fiche.');
+  v.onerror = () => { if (Date.now() - lastProgress > 4000) showError('Lecture impossible dans ce navigateur. Essayez un autre flux depuis la fiche.', 'flux'); };
   // Direct sans image 15 s après la mémoire tampon : la chaîne n'envoie rien d'exploitable (souvent côté fournisseur).
   if (type !== 'file') {
     imageTimer = setTimeout(() => {
