@@ -80,14 +80,14 @@ export function setSetting(key: string, value: unknown): void {
 function rowToSource(r: any): Source {
   return {
     id: r.id, name: r.name, type: r.type as SourceType, config: JSON.parse(r.config || '{}'),
-    enabled: !!r.enabled, lastRefresh: r.last_refresh, lastError: r.last_error, entryCount: r.cnt ?? 0,
+    enabled: !!r.enabled, lastRefresh: r.last_refresh, lastError: r.last_error, entryCount: r.cnt ?? 0, deadCount: r.dead ?? 0,
   };
 }
 export function listSources(): Source[] {
-  return (prep(`SELECT s.*, (SELECT COUNT(*) FROM entries e WHERE e.source_id = s.id) AS cnt FROM sources s ORDER BY s.id`).all()).map(rowToSource);
+  return (prep(`SELECT s.*, (SELECT COUNT(*) FROM entries e WHERE e.source_id = s.id) AS cnt, (SELECT COUNT(*) FROM entries e WHERE e.source_id = s.id AND e.status = 'dead') AS dead FROM sources s ORDER BY s.id`).all()).map(rowToSource);
 }
 export function getSource(id: number): Source | undefined {
-  const r = prep(`SELECT s.*, (SELECT COUNT(*) FROM entries e WHERE e.source_id = s.id) AS cnt FROM sources s WHERE s.id = ?`).get(id);
+  const r = prep(`SELECT s.*, (SELECT COUNT(*) FROM entries e WHERE e.source_id = s.id) AS cnt, (SELECT COUNT(*) FROM entries e WHERE e.source_id = s.id AND e.status = 'dead') AS dead FROM sources s WHERE s.id = ?`).get(id);
   return r ? rowToSource(r) : undefined;
 }
 export function createSource(name: string, type: SourceType, config: Record<string, any>): Source {

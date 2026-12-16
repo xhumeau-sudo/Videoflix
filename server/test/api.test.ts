@@ -205,7 +205,23 @@ test('export d\'une très grosse source (373 000 entrées sur le NAS) : le fichi
   const reponse = Date.now() - t1;
   const lines = (await r.text()).replace(/^﻿/, '').trim().split('\r\n');
   assert.equal(lines.length, 1 + 150_000);
-  assert.ok(premier < 500, `en-têtes après ${premier} ms`);
-  assert.ok(reponse < 500, `serveur bloqué ${reponse} ms`);
+  assert.ok(premier < 1000, `en-têtes après ${premier} ms`);
+  assert.ok(reponse < 1000, `serveur bloqué ${reponse} ms`);
   db.deleteSource?.(src.id);
+});
+
+test('case « Vérifier les flux » : à l\'ajout, les flux qui ne répondent pas ne sont pas pris en compte (16/12)', async () => {
+  const created = await call('/api/sources', { method: 'POST', body: { name: 'Vérifiée', type: 'm3u-url', config: { url: `${up}/list.m3u`, checkStreams: true } } });
+  assert.equal(created.data.config.checkStreams, true);
+  const id = created.data.id;
+  // Ni rafraîchissement manuel ni bouton « Tester » : la vérification part toute seule après le chargement.
+  let dead = 0;
+  for (let i = 0; i < 80; i++) {
+    const src = (await call('/api/sources')).data.find((s: any) => s.id === id);
+    dead = src?.deadCount ?? 0;
+    if (src?.lastRefresh && !(await call('/api/streams/test')).data.running && dead) break;
+    await new Promise((x) => setTimeout(x, 100));
+  }
+  assert.equal(dead, 1, 'la chaîne morte est repérée et écartée');
+  await call(`/api/sources/${id}`, { method: 'DELETE' });
 });

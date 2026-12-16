@@ -357,6 +357,7 @@ async function renderSources() {
     if (s.type === 'jellyfin') details.push(`Serveur : ${esc(s.config.url)}`, `Clé API : ${esc(s.config.apiKey)}`);
     if (s.type === 'mag') details.push(`Boîtier émulé : ${esc(s.config.model)}`, `Adresse MAC à faire enregistrer chez le fournisseur : <span class="mac">${esc(s.config.mac)}</span>`);
     if (s.config.frenchOnly) details.push('Français uniquement');
+    if (s.config.checkStreams) details.push(`Flux vérifiés${s.deadCount ? ` : ${s.deadCount} ne répondent pas et sont écartés` : ''}`);
     return `<div class="panel source ${s.enabled ? '' : 'disabled'}">
       <div>
         <h3>${esc(s.name)}</h3>
@@ -433,8 +434,10 @@ async function sourceDialog(existing) {
       <div class="field"><label for="name">Nom de la source</label><input id="name" required></div>`}
       <div data-for="m3u-url"><div class="field"><label for="url">Adresse de la playlist</label><input id="url" type="url" value="${esc(c.url || '')}" placeholder="https://…/playlist.m3u8"></div>
         <label class="check"><input type="checkbox" id="liveOnly" ${c.liveOnly ? 'checked' : ''}> Liste de chaînes : tout ranger dans TV en direct</label>
-        <label class="check"><input type="checkbox" id="frenchOnly" ${c.frenchOnly ? 'checked' : ''}> Ne garder que le français</label></div>
-      <div data-for="m3u-file"><div class="field"><label for="file">Playlist M3U, tableau Excel (.xlsx) ou CSV, ou liste d'adresses (.txt, une par ligne)</label><input id="file" type="file" accept=".m3u,.m3u8,.xlsx,.csv,.tsv,.txt,audio/x-mpegurl,application/vnd.apple.mpegurl,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></div></div>
+        <label class="check"><input type="checkbox" id="frenchOnly" ${c.frenchOnly ? 'checked' : ''}> Ne garder que le français</label>
+        <label class="check"><input type="checkbox" id="checkUrl" ${c.checkStreams ? 'checked' : ''}> Vérifier les flux : ceux qui ne répondent pas ne sont pas pris en compte</label></div>
+      <div data-for="m3u-file"><div class="field"><label for="file">Playlist M3U, tableau Excel (.xlsx) ou CSV, ou liste d'adresses (.txt, une par ligne)</label><input id="file" type="file" accept=".m3u,.m3u8,.xlsx,.csv,.tsv,.txt,audio/x-mpegurl,application/vnd.apple.mpegurl,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></div>
+        <label class="check"><input type="checkbox" id="checkFile"> Vérifier les flux : ceux qui ne répondent pas ne sont pas pris en compte</label></div>
       <div data-for="jellyfin">
         <div class="field"><label for="jurl">Adresse du serveur Jellyfin</label><input id="jurl" type="url" value="${esc(c.url || '')}" placeholder="http://192.168.1.10:8096"></div>
         <div class="field"><label for="jkey">Clé API Jellyfin</label><input id="jkey" value="${esc(c.apiKey || '')}" placeholder="Tableau de bord Jellyfin → Clés API" autocomplete="off"></div>
@@ -464,7 +467,7 @@ async function sourceDialog(existing) {
   $('f').onsubmit = async (e) => {
     e.preventDefault();
     const t = curType();
-    const config = t === 'm3u-url' ? { url: $('url').value, liveOnly: $('liveOnly').checked, frenchOnly: $('frenchOnly').checked, theme: c.theme }
+    const config = t === 'm3u-url' ? { url: $('url').value, liveOnly: $('liveOnly').checked, frenchOnly: $('frenchOnly').checked, checkStreams: $('checkUrl').checked, theme: c.theme }
       : t === 'jellyfin' ? { url: $('jurl').value, apiKey: $('jkey').value, userName: $('juser').value }
         : t === 'mag' ? { portal: $('portal').value, mac: $('mac').value, model: $('model').value }
           : t === 'archive' ? { maxItems: Number($('max').value) } : {};
@@ -473,7 +476,7 @@ async function sourceDialog(existing) {
       else if (t === 'm3u-file') {
         const f = $('file').files[0];
         if (!f) return toast('Choisissez un fichier', true);
-        const r = await api(`/api/sources/upload?name=${encodeURIComponent($('name').value)}&file=${encodeURIComponent(f.name)}`, { method: 'POST', raw: await f.arrayBuffer(), type: 'application/octet-stream' });
+        const r = await api(`/api/sources/upload?name=${encodeURIComponent($('name').value)}&file=${encodeURIComponent(f.name)}${$('checkFile').checked ? '&checkStreams=1' : ''}`, { method: 'POST', raw: await f.arrayBuffer(), type: 'application/octet-stream' });
         toast(`${r.entryCount} entrée(s) importée(s)`);
       } else await api('/api/sources', { method: 'POST', body: { name: $('name').value, type: t, config } });
       dialog.close();

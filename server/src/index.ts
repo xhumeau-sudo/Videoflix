@@ -70,7 +70,7 @@ function validateConfig(type: SourceType, c: any): Record<string, any> {
   switch (type) {
     case 'm3u-url':
       if (!/^https?:\/\//i.test(c.url || '')) throw new HttpError(400, 'Adresse M3U invalide');
-      return { url: String(c.url).trim(), liveOnly: !!c.liveOnly, frenchOnly: !!c.frenchOnly, theme: c.theme };
+      return { url: String(c.url).trim(), liveOnly: !!c.liveOnly, frenchOnly: !!c.frenchOnly, checkStreams: !!c.checkStreams, theme: c.theme };
     case 'jellyfin':
       if (!/^https?:\/\//i.test(c.url || '')) throw new HttpError(400, 'Adresse du serveur Jellyfin invalide');
       if (!c.apiKey) throw new HttpError(400, 'Clé API Jellyfin requise');
@@ -121,7 +121,7 @@ route('POST', '/api/sources/upload', async ({ req, query }) => {
   const src = db.createSource(name, 'm3u-file', {});
   const path = join(DATA, 'uploads', `${src.id}.${ext}`);
   writeFileSync(path, buf);
-  db.updateSource(src.id, { config: { path, file } });
+  db.updateSource(src.id, { config: { path, file, checkStreams: query.get('checkStreams') === '1' } });
   await svc.refreshSource(src.id).catch(() => {});
   return publicSource(db.getSource(src.id)!);
 });
@@ -168,7 +168,8 @@ route('POST', '/api/sources/:id/refresh', async ({ params }) => {
   } catch (err) {
     throw new HttpError(502, (err as Error).message);
   }
-  if (db.getSetting('testAfterRefresh', true)) void svc.testStreams({ sourceId: id });
+  // Source « Vérifier les flux » : la vérification est déjà partie avec le rafraîchissement.
+  if (db.getSetting('testAfterRefresh', true) && !db.getSource(id)?.config.checkStreams) void svc.testStreams({ sourceId: id });
   return publicSource(db.getSource(id)!);
 });
 

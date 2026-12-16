@@ -12,6 +12,7 @@ export interface Source {
   lastRefresh: string | null;
   lastError: string | null;
   entryCount: number;
+  deadCount?: number;   // flux qui ne répondent pas (écartés du catalogue)
 }
 
 /** Une entrée brute issue d'une source (une ligne M3U, un élément Jellyfin, une chaîne MAG…). */

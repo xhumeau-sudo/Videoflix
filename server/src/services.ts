@@ -125,6 +125,8 @@ async function doRefresh(id: number): Promise<Source> {
     const diff = db.replaceEntries(id, finalize(raw, { liveOnly: !!c.liveOnly, frenchOnly: !!c.frenchOnly }));
     log.info(`Source « ${src.name} » : écriture en base ${Date.now() - tw} ms`);
     db.markRefreshed(id, null);
+    // Case « Vérifier les flux » : chaque flux est sondé, ceux qui ne répondent pas sont écartés du catalogue.
+    if (c.checkStreams) void testStreams({ sourceId: id });
     lastDiffs.set(id, diff);
     log.info(`Source « ${src.name} » rafraîchie : ${raw.length} entrées (+${diff.added} / -${diff.removed})`);
   } catch (err) {
@@ -269,8 +271,10 @@ export function testStatus() { return { ...testState }; }
  * sondés un par un : le NAS est local, et un portail payant n'apprécie pas des centaines de
  * create_link d'affilée. Ils sont considérés valides tant que la source se rafraîchit.
  */
+const pendingTests = new Set<number>();
 export async function testStreams(opts: { sourceId?: number; concurrency?: number } = {}): Promise<void> {
-  if (testState.running) return;
+  // Un test déjà en cours : la source attend son tour au lieu d'être oubliée.
+  if (testState.running) { if (opts.sourceId) pendingTests.add(opts.sourceId); return; }
   const sources = new Map(db.listSources().map((s) => [s.id, s]));
   const entries = db.listEnabledEntries().filter((e) => {
     const s = sources.get(e.sourceId);
@@ -296,5 +300,7 @@ export async function testStreams(opts: { sourceId?: number; concurrency?: numbe
     if (!opts.sourceId) db.setSetting('lastStreamTest', testState.finishedAt);
     invalidateCatalog();
     log.info(`Test des flux terminé : ${testState.done} testés, ${testState.dead} morts`);
+    const next = pendingTests.values().next();
+    if (!next.done) { pendingTests.delete(next.value); setTimeout(() => void testStreams({ sourceId: next.value }), 0); }
   }
 }
