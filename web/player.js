@@ -3,11 +3,14 @@ import { api, toast } from './api.js';
 // Lecteur unique : HLS (hls.js), MPEG-TS (mpegts.js) ou fichier direct.
 const el = () => document.getElementById('player');
 const video = () => document.getElementById('video');
-let hls = null, ts = null, progressTimer = null, imageTimer = null, current = null;
+// Mémoire tampon des directs : la lecture démarre quand 10 s d'avance sont chargées.
+const BUFFER_SEC = 10;
+let hls = null, ts = null, progressTimer = null, imageTimer = null, bufferTimer = null, current = null;
 
 function cleanup() {
   clearInterval(progressTimer);
   clearTimeout(imageTimer);
+  clearTimeout(bufferTimer);
   if (hls) { hls.destroy(); hls = null; }
   if (ts) { try { ts.destroy(); } catch {} ts = null; }
   const v = video();
@@ -16,8 +19,39 @@ function cleanup() {
   v.load();
 }
 
+function bufferedAhead(v) {
+  for (let i = 0; i < v.buffered.length; i++) {
+    if (v.buffered.end(i) > v.currentTime) return v.buffered.end(i) - Math.max(v.currentTime, v.buffered.start(i));
+  }
+  return 0;
+}
+
+// Attend BUFFER_SEC d'avance (30 s au plus) avant de lancer un direct.
+function playWhenBuffered(v, entryId) {
+  const status = document.getElementById('player-error');
+  const started = Date.now();
+  const tick = () => {
+    if (current?.entryId !== entryId) return;
+    const ahead = bufferedAhead(v);
+    if (ahead >= BUFFER_SEC || (Date.now() - started > 30000 && ahead > 0)) {
+      if (status.dataset.buffering) { status.hidden = true; delete status.dataset.buffering; }
+      if (v.buffered.length && v.currentTime < v.buffered.start(0)) v.currentTime = v.buffered.start(0);
+      v.play().catch(() => {});
+      return;
+    }
+    if (status.hidden || status.dataset.buffering) {
+      status.dataset.buffering = '1';
+      status.textContent = `Mise en mémoire tampon… ${Math.floor(ahead)} / ${BUFFER_SEC} s`;
+      status.hidden = false;
+    }
+    bufferTimer = setTimeout(tick, 250);
+  };
+  tick();
+}
+
 function showError(msg) {
   const p = document.getElementById('player-error');
+  delete p.dataset.buffering;
   p.textContent = msg;
   p.hidden = !msg;
 }
@@ -25,7 +59,7 @@ function showError(msg) {
 function playHls(url) {
   const v = video();
   if (window.Hls && Hls.isSupported()) {
-    hls = new Hls({ enableWorker: true, lowLatencyMode: false });
+    hls = new Hls({ enableWorker: true, lowLatencyMode: false, liveSyncDuration: BUFFER_SEC + 4, maxBufferLength: 30 });
     hls.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal) showError('Ce flux ne répond pas. Essayez un autre flux depuis la fiche.'); });
     hls.loadSource(url);
     hls.attachMedia(v);
@@ -37,11 +71,11 @@ function playHls(url) {
 
 function playTs(url) {
   if (!window.mpegts || !mpegts.isSupported()) return false;
-  ts = mpegts.createPlayer({ type: 'mpegts', isLive: true, url }, { enableStashBuffer: true, liveBufferLatencyChasing: true });
+  // Pas de rattrapage du direct : on garde la mémoire tampon pour absorber les à-coups du fournisseur.
+  ts = mpegts.createPlayer({ type: 'mpegts', isLive: true, url }, { enableStashBuffer: true, liveBufferLatencyChasing: false, lazyLoad: false });
   ts.on(mpegts.Events.ERROR, () => showError('Ce flux ne répond pas. Essayez un autre flux depuis la fiche.'));
   ts.attachMediaElement(video());
   ts.load();
-  ts.play();
   return true;
 }
 
@@ -89,13 +123,13 @@ export async function play(entryId, title) {
   else if (type === 'ts') started = playTs(info.url);
   if (!started) v.src = info.url;
   v.onerror = () => showError('Lecture impossible dans ce navigateur. Essayez un autre flux depuis la fiche.');
-  // Direct sans image au bout de 15 s : la chaîne n'envoie rien d'exploitable (souvent côté fournisseur).
+  // Direct sans image 15 s après la mémoire tampon : la chaîne n'envoie rien d'exploitable (souvent côté fournisseur).
   if (type !== 'file') {
     imageTimer = setTimeout(() => {
       if (current?.entryId === entryId && !v.videoWidth) {
         showError('Cette chaîne n\'envoie pas d\'image pour le moment (souci chez le fournisseur). Essayez une autre version depuis la fiche.');
       }
-    }, 15000);
+    }, (BUFFER_SEC + 15) * 1000);
   }
 
   if (info.jellyfin) {
@@ -106,7 +140,8 @@ export async function play(entryId, title) {
     }
     progressTimer = setInterval(() => report(), 15000);
   }
-  v.play().catch(() => {});
+  if (type === 'hls' || type === 'ts') playWhenBuffered(v, entryId);
+  else v.play().catch(() => {});
 }
 
 function fmtTime(sec) {
