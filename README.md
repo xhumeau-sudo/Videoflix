@@ -57,6 +57,16 @@ et n'en essaie jamais plusieurs. La MAC et l'adresse du portail sont masquées d
 Pluto TV, Plex, Tubi et Samsung TV Plus ne sont pas pris en charge : aucun flux officiel n'est lisible hors
 de leurs applis.
 
+## Appli Android
+
+Le dossier `android/` contient une petite appli Android (Java, sans dépendance) qui affiche l'interface du serveur Vidéoflix :
+
+- **Mode automatique** : serveur de la maison (`http://192.168.1.49:8100`) s'il répond, sinon accès à distance par Tailscale (`http://messienas.taile42fb1.ts.net:8100`). Le bouton « Serveur » de l'en-tête permet de changer de mode ou d'adresse.
+- Plein écran en paysage, écran qui reste allumé pendant la lecture, petite fenêtre (PiP) quand on quitte l'appli pendant une vidéo, bouton retour qui ferme le lecteur puis revient à la page précédente.
+- L'interface s'adapte au téléphone grâce à `web/mobile.css` (aussi dans un navigateur mobile).
+
+L'APK est compilé par GitHub Actions (workflow « Appli Android ») à chaque modification de `android/`, et publié dans la release GitHub `android` (`Videoflix.apk`). La clé de signature vient des secrets `VFX_KEYSTORE_B64` et `VFX_KEYSTORE_PASSWORD` ; garder toujours la même clé, sinon Android refuse d'installer la mise à jour par-dessus l'appli existante.
+
 ## Développement
 
 ```sh

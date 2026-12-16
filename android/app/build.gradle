@@ -1,0 +1,49 @@
+plugins { id "com.android.application" }
+
+// Signature stable (pour que les mises à jour s'installent par-dessus) : clé fournie par
+// les secrets GitHub (VFX_KEYSTORE_*). Sans ces secrets, l'APK est signé avec la clé debug fixe ci-dessous.
+def ks = System.getenv("VFX_KEYSTORE_FILE")
+
+android {
+    namespace "fr.videoflix.app"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "fr.videoflix.app"
+        minSdk 26
+        targetSdk 35
+        versionCode Integer.parseInt(System.getenv("VFX_VERSION_CODE") ?: "1")
+        versionName System.getenv("VFX_VERSION_NAME") ?: "1.0"
+    }
+
+    signingConfigs {
+        // Clé « debug » fixe, versionnée : sans elle, chaque compilation GitHub aurait une clé
+        // différente et Android refuserait d'installer la mise à jour par-dessus.
+        debug {
+            storeFile file("videoflix-debug.keystore")
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+        }
+        if (ks) {
+            stable {
+                storeFile file(ks)
+                storePassword System.getenv("VFX_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("VFX_KEY_ALIAS") ?: "videoflix"
+                keyPassword System.getenv("VFX_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig ks ? signingConfigs.stable : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
