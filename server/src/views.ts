@@ -3,7 +3,7 @@ import type { Item } from './catalog/merge.ts';
 import { CATEGORY_ORDER, computeCategories, liveCategories, LIVE_DEFAULT } from './catalog/categories.ts';
 import { CONTINENTS, countriesOf } from './catalog/countries.ts';
 import { normalizeName, QUALITY_RANK, stripAccents } from './catalog/normalize.ts';
-import { enqueue, lookupCached, type Meta } from './tmdb.ts';
+import { enqueue, lookupCached, takeEnrichedKeys, type Meta } from './tmdb.ts';
 import { tmdbOverrideGet } from './db.ts';
 import { getCatalog } from './services.ts';
 import { log } from './log.ts';
@@ -104,8 +104,21 @@ export function refreshFicheCards(): void {
     if (!cardCache) return;
     const cat = getCatalog();
     if (cardCache.catalog !== cat) return;
+    // Seulement les cartes des titres dont la fiche vient d'arriver (avant : 94 000 cartes recalculées chaque minute,
+    // le NAS se figeait quelques secondes à chaque fois pendant les heures de récupération des fiches).
+    const keys = takeEnrichedKeys();
+    if (!keys.size) return;
     for (const kind of ['movie', 'series'] as Kind[]) {
-      if (cardCache.cards.has(kind)) cardCache.cards.set(kind, cat.items.filter((i) => i.kind === kind).map(toCard));
+      const cards = cardCache.cards.get(kind);
+      if (!cards) continue;
+      let changed = false;
+      const next = cards.slice();
+      for (let i = 0; i < next.length; i++) {
+        if (!keys.has(next[i].key)) continue;
+        const item = cat.byKey.get(next[i].key);
+        if (item) { next[i] = toCard(item); changed = true; }
+      }
+      if (changed) cardCache.cards.set(kind, next);   // nouveau tableau : les pages d'onglet en cache sont recalculées
     }
   }, 60000);
 }

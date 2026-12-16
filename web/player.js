@@ -107,7 +107,7 @@ export async function play(entryId, title) {
   document.getElementById('player-title').textContent = title || '';
   let info;
   try {
-    info = await api(`/api/play/${entryId}`);
+    info = await api(`/api/play/${entryId}`, { background: true });
   } catch (err) {
     showError(err.message);
     return;

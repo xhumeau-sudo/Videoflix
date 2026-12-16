@@ -1,4 +1,4 @@
-import { api, esc, toast, fmtDate } from './api.js';
+import { api, esc, toast, fmtDate, newNavigation, isAbort } from './api.js';
 import { play, initPlayer } from './player.js';
 
 const view = document.getElementById('view');
@@ -22,6 +22,7 @@ async function render() {
   const { parts, query } = parseHash();
   const [page, a, b] = parts;
   if (page !== 'search') searchInput.value = '';
+  newNavigation();
   document.querySelectorAll('[data-tab]').forEach((n) => n.classList.toggle('active', n.dataset.tab === page || (page === 'cat' && KIND_TAB[a] === n.dataset.tab)));
   try {
     if (TAB_KIND[page]) await renderTab(TAB_KIND[page], query);
@@ -32,6 +33,7 @@ async function render() {
     else if (page === 'settings') await renderSettings();
     else { location.hash = '#/live'; return; }
   } catch (err) {
+    if (isAbort(err)) return;   // page quittée avant la réponse
     view.innerHTML = `<p class="empty">${esc(err.message)}</p>`;
   }
 }
@@ -622,7 +624,7 @@ async function renderMagPanel(el) {
   clearInterval(magTimer);
   magTimer = setInterval(async () => {
     if (!document.body.contains(el)) { clearInterval(magTimer); return; }
-    try { const e = await api('/api/mag/emulateur'); const st = el.querySelector('#mag-state'); if (st) st.innerHTML = magStatus(e); } catch { /* serveur occupé */ }
+    try { const e = await api('/api/mag/emulateur', { background: true }); const st = el.querySelector('#mag-state'); if (st) st.innerHTML = magStatus(e); } catch { /* serveur occupé */ }
   }, 5000);
 }
 
@@ -644,7 +646,7 @@ function updateSummary(st) {
 async function watchUpdate() {
   updateBtn.classList.add('running');
   for (;;) {
-    const st = await api('/api/update').catch(() => null);
+    const st = await api('/api/update', { background: true }).catch(() => null);
     if (!st) break;
     const left = st.sources.filter((s) => s.state === 'en cours').map((s) => s.name);
     if (!st.running) {
@@ -665,7 +667,7 @@ updateBtn.addEventListener('click', async () => {
   if (updateBtn.classList.contains('running')) return;
   try { await api('/api/update', { method: 'POST' }); watchUpdate(); } catch (err) { toast(err.message, true); }
 });
-api('/api/update').then((st) => { if (st.running) watchUpdate(); }).catch(() => {});
+api('/api/update', { background: true }).then((st) => { if (st.running) watchUpdate(); }).catch(() => {});
 
 // ---------------------------------------------------------------------------
 // Interrupteur MAG dans la barre du haut (à côté de « Mettre à jour »), demande de Xavier du 16/12
@@ -681,7 +683,7 @@ function drawMagBtn(e) {
     ? `Émulateur MAG actif${e.prise?.derniereErreur ? ` — prise Box Maroc : ${e.prise.derniereErreur}` : ' — prise Box Maroc coupée toutes les 30 s'}. Cliquer pour l'arrêter.`
     : `Émulateur MAG arrêté${e.coupe ? ' — 0 connexion au portail' : ''}. Cliquer pour l'activer.`;
 }
-async function refreshMagBtn() { try { drawMagBtn(await api('/api/mag/emulateur')); } catch { /* serveur occupé */ } }
+async function refreshMagBtn() { try { drawMagBtn(await api('/api/mag/emulateur', { background: true })); } catch { /* serveur occupé */ } }
 magBtn?.addEventListener('click', async () => {
   magBtn.disabled = true;
   try {

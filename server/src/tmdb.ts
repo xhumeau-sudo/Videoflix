@@ -129,6 +129,9 @@ let workers = 0;
 const WORKERS = 2;
 let done = 0;
 let onDone: (() => void) | null = null;
+/** Titres dont la fiche vient d'être récupérée : seules leurs cartes sont recalculées. */
+const doneKeys = new Set<string>();
+export function takeEnrichedKeys(): Set<string> { const s = new Set(doneKeys); doneKeys.clear(); return s; }
 
 export function setEnrichmentListener(fn: () => void): void { onDone = fn; }
 
@@ -163,6 +166,7 @@ async function drain(): Promise<void> {
       }
     } finally {
       queued.delete(job.itemKey);
+      doneKeys.add(job.itemKey);
     }
     if (++done % 50 === 0) onDone?.();
     await new Promise((r) => setTimeout(r, 100));

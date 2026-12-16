@@ -1,6 +1,13 @@
 // Appels au serveur Vidéoflix.
-export async function api(path, { method = 'GET', body, raw, type } = {}) {
+// Clics rapides (16/12) : une nouvelle page annule les lectures encore en route pour la page d'avant,
+// le serveur du NAS ne calcule plus des listes que personne ne verra.
+let nav = new AbortController();
+export function newNavigation() { nav.abort(); nav = new AbortController(); }
+export const isAbort = (err) => err?.name === 'AbortError';
+
+export async function api(path, { method = 'GET', body, raw, type, background = false } = {}) {
   const init = { method, headers: {} };
+  if (method === 'GET' && !background) init.signal = nav.signal;
   if (raw !== undefined) { init.body = raw; init.headers['Content-Type'] = type || 'text/plain; charset=utf-8'; }
   else if (body !== undefined) { init.body = JSON.stringify(body); init.headers['Content-Type'] = 'application/json'; }
   const r = await fetch(path, init);
