@@ -35,7 +35,17 @@ async function render() {
     view.innerHTML = `<p class="empty">${esc(err.message)}</p>`;
   }
 }
-window.addEventListener('hashchange', () => { render(); view.focus({ preventScroll: true }); window.scrollTo(0, 0); });
+// « Afficher plus » : on reste à sa place dans la liste (demande de Xavier, 16/12) ; ailleurs, retour en haut.
+let keepScroll = null;
+document.addEventListener('click', (e) => { if (e.target.closest?.('a.more-btn')) keepScroll = window.scrollY; });
+window.addEventListener('hashchange', async () => {
+  const y = keepScroll;
+  keepScroll = null;
+  if (y == null) window.scrollTo(0, 0);
+  const done = render();
+  view.focus({ preventScroll: true });
+  if (y != null) { await done; window.scrollTo(0, y); }
+});
 
 function setQuery(params) {
   const { parts, query } = parseHash();
@@ -107,6 +117,9 @@ function stepSelect(kind, key, options, choices) {
   </select></label>`;
 }
 
+// Même onglet déjà affiché avec sa liste : on la garde pendant le chargement de la suite (la page ne se replie pas).
+function keepScrollPage(kind) { return view.dataset.tab === KIND_TAB[kind] && !!view.querySelector('.more-btn'); }
+
 async function renderSteps(kind, query) {
   restoreChoices(kind, query);
   const steps = STEPS[kind];
@@ -137,7 +150,7 @@ async function renderSteps(kind, query) {
     const where = steps.map((k) => choices[k]).filter((v, i) => v && (kind !== 'live' || i > 0)).join(' · ');
     const sortSel = kind !== 'live' ? `<select id="sort-select" aria-label="Trier par">${[['rating', 'note'], ['title', 'titre'], ['year', 'année']].map(([v, l]) =>
       `<option value="${v}" ${(choices.sort || 'rating') === v ? 'selected' : ''}>Trier par ${l}</option>`).join('')}</select>` : '';
-    const more = items.length < total ? `<p><a class="btn" href="${stepHref(kind, steps[steps.length - 1], choices[steps[steps.length - 1]], choices)}&limit=${limit + PAGE}">Afficher plus (${total - items.length} restants)</a></p>` : '';
+    const more = items.length < total ? `<p><a class="btn more-btn" href="${stepHref(kind, steps[steps.length - 1], choices[steps[steps.length - 1]], choices)}&limit=${limit + PAGE}">Afficher plus (${total - items.length} restants)</a></p>` : '';
     view.innerHTML = `<div class="page-head"><h1>${KIND_LABEL[kind]}</h1>${where ? `<span class="muted">${esc(where)}</span>` : ''}
         ${data.enriching ? `<span class="muted small">Fiches en cours de récupération (${data.enriching} restantes)…</span>` : ''}</div>
       ${bars}
@@ -153,6 +166,7 @@ async function renderSteps(kind, query) {
   };
   const cached = tabCache(url);
   if (cached) draw(cached);
+  else if (keepScrollPage(kind)) view.querySelector('.more-btn')?.replaceWith(Object.assign(document.createElement('span'), { className: 'muted', textContent: 'Chargement…' }));
   else view.innerHTML = `<div class="page-head"><h1>${KIND_LABEL[kind]}</h1><span class="muted">Chargement…</span></div>`;
   const data = await api(url);
   if (location.hash.replace(/^#\/?/, '').split('?')[0] !== KIND_TAB[kind]) return;
