@@ -435,8 +435,8 @@ public class MainActivity extends Activity {
             + "document.addEventListener('click',function(e){if(!de.classList.contains('vfx-menu'))return;"
             + "var t=document.querySelector('.tools');var dans=t&&t.contains(e.target);"
             + "if(!dans||(e.target.closest&&e.target.closest('a,button')))setTimeout(function(){de.classList.remove('vfx-menu');},0);});"
-            + "function etatMag(){var b=document.getElementById('mag-btn'),m=document.getElementById('vfx-molette');"
-            + "if(b&&m)m.classList.toggle('mag-on',b.classList.contains('mag-on'));}"
+            + "function etatMag(){var t=document.querySelector('.tabs a[data-tab=\"live\"]');"
+            + "if(t&&t.textContent!=='TV')t.textContent='TV';}"
             + "function sansInvite(){document.querySelectorAll('#view p.empty').forEach(function(p){"
             + "if(/^Choisis (un|une) /.test(p.textContent))p.remove();});"
             + "if(/^#\\/(live|series|movies)(\\?|$)/.test(location.hash))"
@@ -470,7 +470,13 @@ public class MainActivity extends Activity {
         public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
             Uri u = req.getUrl();
             String base = serveur;
-            if (base == null || !"/style.css".equals(u.getPath()) || !u.toString().startsWith(base)) return null;
+            if (base == null || !u.toString().startsWith(base)) return null;
+            // mobile.css du NAS remplacé par celui de l'APK (le plus récent pour l'appli).
+            if ("/mobile.css".equals(u.getPath())) {
+                try { return new WebResourceResponse("text/css", "UTF-8", getAssets().open("mobile.css")); }
+                catch (Exception e) { return null; }
+            }
+            if (!"/style.css".equals(u.getPath())) return null;
             HttpURLConnection c = null;
             try {
                 c = (HttpURLConnection) new URL(u.toString()).openConnection();
