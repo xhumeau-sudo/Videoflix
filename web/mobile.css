@@ -48,3 +48,25 @@
 html.vfx-charge::before { content: ""; position: fixed; top: 0; left: 0; height: 3px; width: 40%; z-index: 100;
   background: var(--accent); animation: vfx-barre 1s ease-in-out infinite; }
 @keyframes vfx-barre { from { left: -40%; } to { left: 100%; } }
+
+/* Appli Android, téléphone : les 5 réglages de l'en-tête derrière une molette (demande de Xavier, 16/12). */
+#vfx-molette { display: none; }
+@media (max-width: 700px) {
+  .vfx-android .top { grid-template-columns: auto 1fr auto; column-gap: 6px; }
+  .vfx-android .brand { font-size: 16px; letter-spacing: 0; }
+  .vfx-android .tabs { gap: 0; }
+  .vfx-android .tabs a { padding: 5px 7px; font-size: 14px; }
+  .vfx-android #vfx-molette { display: grid; place-items: center; grid-column: 3; grid-row: 1; width: 34px; height: 34px;
+    border-radius: 50%; border: 1px solid var(--line); background: var(--panel2); color: var(--text); padding: 0; cursor: pointer; }
+  .vfx-android #vfx-molette.mag-on { color: var(--ok); border-color: var(--ok); }
+  .vfx-android .tools { display: none; }
+  .vfx-android.vfx-menu .tools { display: flex; flex-direction: column; flex-wrap: nowrap; overflow: visible; gap: 10px;
+    position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(320px, 88vw); z-index: 60;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+  .vfx-android.vfx-menu .tools::before { content: "Réglages"; font-weight: 800; font-size: 18px; margin-bottom: 4px; }
+  .vfx-android.vfx-menu .tools a, .vfx-android.vfx-menu .tools .btn.small { width: 100%; justify-content: center; text-align: center;
+    padding: 12px; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); color: var(--text); }
+  .vfx-android.vfx-menu .tools #mag-btn.mag-on { color: var(--ok); border-color: var(--ok); }
+  .vfx-android.vfx-menu .tools #mag-btn.mag-warn { color: var(--danger); border-color: var(--danger); }
+  .vfx-android.vfx-menu body::after { content: ""; position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 55; }
+}
