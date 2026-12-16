@@ -1,3 +1,4 @@
+[hidden] { display: none !important; }
 :root {
   --bg: #0e0f13; --panel: #171920; --panel2: #20232c; --line: #2c303b;
   --text: #eceef3; --muted: #9aa1b2; --accent: #e8b04a; --danger: #e25c5c; --ok: #4fbf7f;
@@ -113,3 +114,6 @@ dialog h2 { margin-top: 0; }
 .empty { padding: 40px 0; color: var(--muted); }
 .progress { height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; max-width: 400px; }
 .progress span { display: block; height: 100%; background: var(--accent); }
+.player-info { display: grid; gap: 2px; min-width: 0; }
+#player-origin { overflow-wrap: anywhere; user-select: all; }
+.origin { overflow-wrap: anywhere; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: var(--muted); user-select: all; }

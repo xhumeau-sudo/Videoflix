@@ -67,6 +67,7 @@ export async function play(entryId, title) {
   cleanup();
   showError('');
   document.getElementById('player-restart').hidden = true;
+  document.getElementById('player-origin').textContent = '';
   el().hidden = false;
   document.getElementById('player-title').textContent = title || '';
   let info;
@@ -79,6 +80,8 @@ export async function play(entryId, title) {
   current = { entryId, info };
   let type = info.type;
   if (type === 'auto') type = await detectType(info.url);
+  const FORMAT = { hls: 'HLS (m3u8)', ts: 'MPEG-TS', file: 'Fichier vidéo' };
+  document.getElementById('player-origin').textContent = [info.source, FORMAT[type] || type, info.origin].filter(Boolean).join(' · ');
   const v = video();
   let started = false;
   if (type === 'hls') started = playHls(info.url);

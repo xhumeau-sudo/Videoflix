@@ -5,9 +5,19 @@ import { getSource } from './db.ts';
 import { entryById } from './services.ts';
 import { log } from './log.ts';
 
+/** D'où vient un flux : adresse réelle pour les listes, description pour le NAS et le portail. */
+function originOf(s: StreamInfo): string {
+  const e = entryById(s.id);
+  if (!e) return '';
+  if (s.sourceType === 'jellyfin') return `Jellyfin (NAS), élément ${e.extra?.jellyfinId ?? '?'}`;
+  if (s.sourceType === 'mag') return `Portail MAG « ${s.sourceName} » : lien temporaire créé au lancement de la lecture`;
+  return e.url;
+}
+
 function streamView(s: StreamInfo) {
   const src = getSource(s.sourceId);
   return {
+    origin: originOf(s),
     id: s.id, source: s.sourceName, sourceType: s.sourceType, quality: s.quality || '?', status: s.status, nas: s.nas,
     label: [s.sourceName, s.name, s.quality, s.status === 'dead' ? 'hors service' : s.status === 'ok' ? 'testé' : '']
       .filter((x, i, a) => x && a.indexOf(x) === i).join(' · '),

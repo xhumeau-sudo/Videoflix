@@ -132,7 +132,8 @@ async function renderItem(key) {
   const facts = [d.year, d.runtimeMin ? `${d.runtimeMin} min` : '', d.genres?.join(', '), d.rating ? `★ ${d.rating}/10` : '', d.quality, d.nas ? 'NAS' : ''].filter(Boolean);
   const poster = d.image ? `<img class="poster" src="${esc(d.image)}" alt="" onerror="this.removeAttribute('src')">` : '<div class="poster"></div>';
   const streamRows = (streams, bestId, ctx) => streams.map((s) => `<tr>
-      <td>${esc(s.label)}${s.nas ? ' <span class="badge nas">NAS</span>' : ''}${s.id === bestId ? ' <span class="badge ok">par défaut</span>' : ''}</td>
+      <td>${esc(s.label)}${s.nas ? ' <span class="badge nas">NAS</span>' : ''}${s.id === bestId ? ' <span class="badge ok">par défaut</span>' : ''}
+        ${s.origin ? `<div class="origin">${esc(s.origin)}</div>` : ''}</td>
       <td class="actions"><button class="btn" data-play="${s.id}" ${s.status === 'dead' ? 'disabled' : ''}>Lire</button>
         ${s.id !== bestId && s.status !== 'dead' ? `<button class="btn" data-choose="${s.id}" ${ctx}>Choisir par défaut</button>` : ''}</td></tr>`).join('');
 

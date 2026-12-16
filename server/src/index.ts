@@ -258,20 +258,22 @@ route('GET', '/api/play/:entryId', async ({ params }) => {
     return {
       url: startUrl(transcode ? resumeSec : 0), restartUrl: transcode && resumeSec ? startUrl(0) : undefined,
       type: 'file', transcode, resumeSec, offsetSec: transcode ? resumeSec : 0, durationSec, jellyfin: true, title: e.name,
+      origin: `${cfg.url}/Videos/${id}/stream${transcode ? ' (conversion à la volée H.264/AAC)' : ' (lecture directe)'}`, source: src.name,
     };
   }
 
   if (src.type === 'mag') {
     try {
       const link = await svc.magClient(src).createLink(e.extra as any);
-      return { url: proxyUrl(link, `mag:${src.id}`), type: streamType(link) === 'hls' ? 'hls' : streamType(link) === 'file' ? 'file' : 'ts', title: e.name };
+      // Le lien réel s'affiche dans le lecteur (jamais dans les journaux, où il reste masqué).
+      return { url: proxyUrl(link, `mag:${src.id}`), type: streamType(link) === 'hls' ? 'hls' : streamType(link) === 'file' ? 'file' : 'ts', title: e.name, origin: link, source: src.name };
     } catch (err) {
       if (err instanceof MacRefusedError) throw new HttpError(403, err.message);
       throw new HttpError(502, `Lecture impossible : ${(err as Error).message}`);
     }
   }
 
-  return { url: useProxy ? proxyUrl(e.url) : e.url, type: streamType(e.url), title: e.name };
+  return { url: useProxy ? proxyUrl(e.url) : e.url, type: streamType(e.url), title: e.name, origin: e.url, source: src.name };
 });
 
 // Reprise et épisodes vus, synchronisés avec Jellyfin.
