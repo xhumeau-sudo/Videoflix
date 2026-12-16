@@ -86,6 +86,7 @@ export function refreshSource(id: number): Promise<Source> {
 async function doRefresh(id: number): Promise<Source> {
   const src = db.getSource(id);
   if (!src) throw new Error('Source introuvable');
+  let rien = false;
   try {
     let raw: RawEntry[] = [];
     const c = src.config;
@@ -128,6 +129,7 @@ async function doRefresh(id: number): Promise<Source> {
     // Case « Vérifier les flux » : chaque flux est sondé, ceux qui ne répondent pas sont écartés du catalogue.
     if (c.checkStreams) void testStreams({ sourceId: id });
     lastDiffs.set(id, diff);
+    rien = diff.added + diff.removed + (diff.changed ?? 0) === 0;
     log.info(`Source « ${src.name} » rafraîchie : ${raw.length} entrées (+${diff.added} / -${diff.removed})`);
   } catch (err) {
     const msg = err instanceof MacRefusedError || err instanceof MagStoppedError ? err.message : `Échec du rafraîchissement : ${err instanceof Error ? err.message : String(err)}`;
@@ -135,7 +137,8 @@ async function doRefresh(id: number): Promise<Source> {
     log.warn(`Source « ${src.name} » :`, msg);
     throw new Error(msg);
   } finally {
-    invalidateCatalog();
+    // Rien n'a changé : le catalogue en mémoire reste bon. Le reconstruire figeait le NAS 15 à 20 s à chaque mise à jour.
+    if (!rien) invalidateCatalog();
   }
   return db.getSource(id)!;
 }
@@ -183,7 +186,7 @@ export function updateAll(): UpdateState {
   })).then(() => {
     state.running = false;
     state.finishedAt = new Date().toISOString();
-    invalidateCatalog();
+    // Chaque source a déjà mis le catalogue à jour si elle a changé : pas de reconstruction en plus.
     onUpdated?.();
   });
   return state;
@@ -284,12 +287,15 @@ export async function testStreams(opts: { sourceId?: number; concurrency?: numbe
   testState = { running: true, done: 0, total: entries.length, dead: 0, startedAt: new Date().toISOString(), finishedAt: '' };
   let i = 0;
   const conc = opts.concurrency ?? 8;
+  let changes = 0;
   try {
     await Promise.all(Array.from({ length: conc }, async () => {
       while (i < entries.length) {
         const e = entries[i++];
         const r = await probeUrl(e.url);
-        db.setEntryStatus(e.id, r.ok ? 'ok' : 'dead', r.ok ? r.quality : undefined);
+        const status = r.ok ? 'ok' : 'dead';
+        if (status !== e.status || (r.ok && r.quality && r.quality !== e.quality)) changes++;
+        db.setEntryStatus(e.id, status, r.ok ? r.quality : undefined);
         testState.done++;
         if (!r.ok) testState.dead++;
       }
@@ -298,7 +304,7 @@ export async function testStreams(opts: { sourceId?: number; concurrency?: numbe
     testState.running = false;
     testState.finishedAt = new Date().toISOString();
     if (!opts.sourceId) db.setSetting('lastStreamTest', testState.finishedAt);
-    invalidateCatalog();
+    if (changes) invalidateCatalog();   // mêmes résultats qu'avant : catalogue inchangé
     log.info(`Test des flux terminé : ${testState.done} testés, ${testState.dead} morts`);
     const next = pendingTests.values().next();
     if (!next.done) { pendingTests.delete(next.value); setTimeout(() => void testStreams({ sourceId: next.value }), 0); }

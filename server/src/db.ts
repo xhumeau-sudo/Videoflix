@@ -112,7 +112,7 @@ export function markRefreshed(id: number, error: string | null): void {
 // Met à jour les entrées d'une source en différentiel : chaque flux déjà connu (repéré par son
 // adresse) garde son identifiant et son état testé, seuls les nouveaux sont ajoutés et, sauf en
 // mise à jour partielle (rafraîchissement en cours), les disparus supprimés.
-export interface EntryDiff { added: number; removed: number; addedByKind: Record<Kind, number> }
+export interface EntryDiff { added: number; removed: number; changed?: number; addedByKind: Record<Kind, number> }
 export function countEntries(sourceId: number): number {
   return (prep('SELECT COUNT(*) AS n FROM entries WHERE source_id = ?').get(sourceId) as any).n;
 }
@@ -131,7 +131,7 @@ export function replaceEntries(sourceId: number, entries: (RawEntry & { kind: Ki
   // Premier chargement d'une source : rien n'est une « nouveauté ».
   const initial = previous.size === 0 && !getSetting<boolean>(`loaded:${sourceId}`, false);
   const now = new Date().toISOString();
-  const diff: EntryDiff = { added: 0, removed: 0, addedByKind: { live: 0, movie: 0, series: 0 } };
+  const diff: EntryDiff = { added: 0, removed: 0, changed: 0, addedByKind: { live: 0, movie: 0, series: 0 } };
   const del = prep('DELETE FROM entries WHERE id = ?');
   const seen = new Set<string>();
   db.exec('BEGIN');
@@ -143,10 +143,10 @@ export function replaceEntries(sourceId: number, entries: (RawEntry & { kind: Ki
       const extra = e.extra ? JSON.stringify(e.extra) : null;
       if (p) {
         // N'écrit que ce qui a changé : un rechargement complet ne coûte presque rien au disque.
-        const vals = [e.kind, e.name, e.tvgId ?? null, e.group ?? null, e.logo ?? null, e.quality || p.quality || '', e.year ?? null,
+        const vals = [e.kind, e.name, e.tvgId ?? null, e.group ?? null, e.logo ?? null, p.quality || e.quality || '', e.year ?? null,
           e.seriesName ?? null, e.season ?? null, e.episode ?? null, e.episodeTitle ?? null, extra];
         const old = [p.kind, p.name, p.tvg_id, p.grp, p.logo, p.quality, p.year, p.series_name, p.season, p.episode, p.episode_title, p.extra];
-        if (vals.some((v, i) => v !== old[i])) upd.run(...vals, p.id);
+        if (vals.some((v, i) => v !== old[i])) { upd.run(...vals, p.id); diff.changed!++; }
       } else {
         ins.run(sourceId, e.kind, e.name, e.url, e.tvgId ?? null, e.group ?? null, e.logo ?? null, e.quality || '', e.year ?? null,
           e.seriesName ?? null, e.season ?? null, e.episode ?? null, e.episodeTitle ?? null, extra, initial ? null : now);
@@ -155,7 +155,7 @@ export function replaceEntries(sourceId: number, entries: (RawEntry & { kind: Ki
       }
     }
     if (!opts.partial) for (const [url, p] of previous) if (!seen.has(url)) { del.run(p.id); diff.removed++; }
-    for (const id of stale) del.run(id);
+    for (const id of stale) { del.run(id); diff.removed++; }
     if (!opts.partial && entries.length) setSetting(`loaded:${sourceId}`, true);
     db.exec('COMMIT');
     return diff;

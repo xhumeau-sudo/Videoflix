@@ -225,3 +225,13 @@ test('case « Vérifier les flux » : à l\'ajout, les flux qui ne répondent pa
   assert.equal(dead, 1, 'la chaîne morte est repérée et écartée');
   await call(`/api/sources/${id}`, { method: 'DELETE' });
 });
+
+test('mise à jour sans changement : le catalogue n\'est pas reconstruit (le NAS se figeait 15 à 20 s)', async () => {
+  const svc = await import('../src/services.ts');
+  const src = (await call('/api/sources')).data.find((s: any) => s.type === 'm3u-url');
+  await call(`/api/sources/${src.id}/refresh`, { method: 'POST' });
+  for (let i = 0; i < 50; i++) { if (!(await call('/api/streams/test')).data.running) break; await new Promise((x) => setTimeout(x, 100)); }
+  const avant = svc.getCatalog();
+  await svc.refreshSource(src.id);
+  assert.equal(svc.getCatalog(), avant, 'même catalogue en mémoire');
+});
