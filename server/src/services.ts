@@ -266,8 +266,21 @@ export async function probeUrl(url: string, headers: Record<string, string> = {}
   }
 }
 
-let testState = { running: false, done: 0, total: 0, dead: 0, startedAt: '' as string, finishedAt: '' as string };
-export function testStatus() { return { ...testState }; }
+let testState = { running: false, done: 0, total: 0, dead: 0, startedAt: '' as string, finishedAt: '' as string, stopped: false };
+let stopRequested = false;
+/** État du test, avec une estimation du temps restant d'après le rythme observé. */
+export function testStatus() {
+  const elapsed = testState.running && testState.startedAt ? (Date.now() - Date.parse(testState.startedAt)) / 1000 : 0;
+  const rate = elapsed > 3 && testState.done ? testState.done / elapsed : 0;
+  const remainingSec = testState.running ? Math.round(rate ? (testState.total - testState.done) / rate : (testState.total * 10) / 8) : 0;
+  return { ...testState, remainingSec };
+}
+/** Bouton « Arrêter le test » : plus aucun flux n'est lancé ; ceux en cours finissent (10 s au plus). */
+export function stopTests(): void {
+  if (!testState.running) return;
+  stopRequested = true;
+  pendingTests.clear();
+}
 
 /**
  * Teste les flux des sources actives. Les flux NAS (Jellyfin) et du portail MAG ne sont pas
@@ -284,13 +297,14 @@ export async function testStreams(opts: { sourceId?: number; concurrency?: numbe
     if (!s || s.type === 'jellyfin' || s.type === 'mag') return false;
     return opts.sourceId ? e.sourceId === opts.sourceId : true;
   });
-  testState = { running: true, done: 0, total: entries.length, dead: 0, startedAt: new Date().toISOString(), finishedAt: '' };
+  stopRequested = false;
+  testState = { running: true, done: 0, total: entries.length, dead: 0, startedAt: new Date().toISOString(), finishedAt: '', stopped: false };
   let i = 0;
   const conc = opts.concurrency ?? 8;
   let changes = 0;
   try {
     await Promise.all(Array.from({ length: conc }, async () => {
-      while (i < entries.length) {
+      while (i < entries.length && !stopRequested) {
         const e = entries[i++];
         const r = await probeUrl(e.url);
         const status = r.ok ? 'ok' : 'dead';
@@ -302,10 +316,11 @@ export async function testStreams(opts: { sourceId?: number; concurrency?: numbe
     }));
   } finally {
     testState.running = false;
+    testState.stopped = stopRequested;
     testState.finishedAt = new Date().toISOString();
-    if (!opts.sourceId) db.setSetting('lastStreamTest', testState.finishedAt);
-    if (changes) invalidateCatalog();   // mêmes résultats qu'avant : catalogue inchangé
-    log.info(`Test des flux terminé : ${testState.done} testés, ${testState.dead} morts`);
+    if (!opts.sourceId && !stopRequested) db.setSetting('lastStreamTest', testState.finishedAt);
+    if (changes) invalidateCatalog({ background: true });   // mêmes résultats qu'avant : catalogue inchangé
+    log.info(`Test des flux ${stopRequested ? 'arrêté' : 'terminé'} : ${testState.done} testés, ${testState.dead} morts`);
     const next = pendingTests.values().next();
     if (!next.done) { pendingTests.delete(next.value); setTimeout(() => void testStreams({ sourceId: next.value }), 0); }
   }

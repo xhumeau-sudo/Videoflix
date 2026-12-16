@@ -235,3 +235,23 @@ test('mise à jour sans changement : le catalogue n\'est pas reconstruit (le NAS
   await svc.refreshSource(src.id);
   assert.equal(svc.getCatalog(), avant, 'même catalogue en mémoire');
 });
+
+test('test des flux : temps restant estimé et bouton « Arrêter le test » (16/12)', async () => {
+  const lent = createServer((_req, res) => { setTimeout(() => res.writeHead(200, { 'Content-Type': 'video/mp2t' }).end('x'), 1500); });
+  const lentUrl = await listen(lent);
+  const db = await import('../src/db.ts');
+  const src = db.createSource('Lente', 'm3u-url', { url: `${lentUrl}/l.m3u` });
+  db.replaceEntries(src.id, Array.from({ length: 60 }, (_, i) => ({ name: `Chaîne ${i}`, url: `${lentUrl}/${i}.ts`, kind: 'live' as const, quality: '' as const })));
+  const t = (await call('/api/streams/test', { method: 'POST', body: { sourceId: src.id } })).data;
+  assert.equal(t.running, true);
+  assert.equal(t.total, 60);
+  assert.ok(t.remainingSec > 0, 'temps restant annoncé');
+  await call('/api/streams/test', { method: 'POST', body: { stop: true } });
+  let st: any;
+  for (let i = 0; i < 40; i++) { st = (await call('/api/streams/test')).data; if (!st.running) break; await new Promise((x) => setTimeout(x, 100)); }
+  assert.equal(st.running, false);
+  assert.equal(st.stopped, true);
+  assert.ok(st.done < 60, `arrêté après ${st.done} flux`);
+  db.deleteSource(src.id);
+  lent.closeAllConnections?.(); lent.close();
+});

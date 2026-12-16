@@ -357,6 +357,39 @@ function sourceActions(s) {
   ].join('');
 }
 
+// Test des flux : progression en direct, temps restant estimé et bouton d'arrêt (demande de Xavier, 16/12).
+const dureeTexte = (sec) => (sec >= 90 ? `${Math.round(sec / 60)} min` : `${Math.max(1, Math.round(sec))} s`);
+function testPanel(t) {
+  const pct = t.total ? Math.round((t.done / t.total) * 100) : 0;
+  return `<div class="row-head"><strong>Test des flux</strong>
+      ${t.running ? '<button class="btn danger small" id="stop-test">Arrêter le test</button>' : ''}</div>
+    <div class="muted small">${t.running
+      ? `En cours : ${t.done} / ${t.total} flux vérifiés (${t.dead} hors service) · encore ${dureeTexte(t.remainingSec)} environ. Vous pouvez quitter la page, le test continue sur le serveur.`
+      : `${t.stopped ? 'Test arrêté' : 'Dernier test'} : ${esc(fmtDate(t.finishedAt || t.last))}${t.total ? ` · ${t.done} flux vérifiés, ${t.dead} hors service écartés` : ''}.`}
+    Les flux du NAS et du portail MAG ne sont pas sondés un par un.</div>
+    ${t.running ? `<div class="progress"><span style="width:${pct}%"></span></div>` : ''}`;
+}
+let testTimer = null;
+function watchTest() {
+  clearInterval(testTimer);
+  const tick = async () => {
+    const panel = document.getElementById('test-panel');
+    if (!panel) { clearInterval(testTimer); return; }
+    const t = await api('/api/streams/test', { background: true }).catch(() => null);
+    if (!t) return;
+    panel.innerHTML = testPanel(t);
+    const btn = document.getElementById('test-streams');
+    if (btn) btn.disabled = t.running;
+    panel.querySelector('#stop-test')?.addEventListener('click', async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Arrêt…';
+      await api('/api/streams/test', { method: 'POST', body: { stop: true } }).catch((err) => toast(err.message, true));
+    });
+    if (!t.running) { clearInterval(testTimer); if (t.stopped) toast('Test des flux arrêté'); }
+  };
+  tick();
+  testTimer = setInterval(tick, 2000);
+}
+
 async function renderSources() {
   const [sources, test] = await Promise.all([api('/api/sources'), api('/api/streams/test')]);
   const row = (s) => {
@@ -375,22 +408,23 @@ async function renderSources() {
       </div>
       <div class="icon-grid">${sourceActions(s)}</div></div>`;
   };
-  const pct = test.total ? Math.round((test.done / test.total) * 100) : 0;
   view.innerHTML = `<div class="page-head"><h1>Sources</h1><span class="muted">${sources.length} source(s)</span></div>
     <div class="actions" style="margin-bottom:16px">
       <button class="btn primary" id="add-source">Ajouter une source</button>
       <button class="btn" id="add-suggested">Ajouter une source suggérée</button>
       <button class="btn" id="test-streams" ${test.running ? 'disabled' : ''}>Tester les flux</button>
     </div>
-    <div class="panel"><strong>Test des flux</strong>
-      <div class="muted small">${test.running ? `En cours : ${test.done}/${test.total} (${test.dead} hors service)` : `Dernier test : ${esc(fmtDate(test.last))}${test.total ? ` · ${test.total} flux, ${test.dead} hors service écartés` : ''}`}.
-      Les flux du NAS et du portail MAG ne sont pas sondés un par un.</div>
-      ${test.running ? `<div class="progress"><span style="width:${pct}%"></span></div>` : ''}</div>
+    <div class="panel" id="test-panel">${testPanel(test)}</div>
     ${sources.map(row).join('') || '<p class="empty">Aucune source. Commencez par « Ajouter une source suggérée ».</p>'}`;
 
   view.querySelector('#add-source').addEventListener('click', () => sourceDialog());
   view.querySelector('#add-suggested').addEventListener('click', suggestedDialog);
-  view.querySelector('#test-streams').addEventListener('click', async () => { await api('/api/streams/test', { method: 'POST', body: {} }); toast('Test des flux lancé'); render(); });
+  view.querySelector('#test-streams').addEventListener('click', async () => {
+    const t = await api('/api/streams/test', { method: 'POST', body: {} });
+    toast(t.running ? `Test des flux lancé : ${t.total} flux à vérifier, ${dureeTexte(t.remainingSec)} environ` : 'Aucun flux à tester');
+    watchTest();
+  });
+  if (test.running) watchTest();
   view.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => sourceAction(b.dataset.act, sources.find((s) => s.id === Number(b.dataset.id)), b)));
   if (test.running || sources.some((s) => s.refreshing)) setTimeout(() => { if (parseHash().parts[0] === 'sources' && !dialog.open) render(); }, 3000);
 }
@@ -643,28 +677,37 @@ function updateSummary(st) {
   return (parts.length ? `Mise à jour terminée. Nouveautés : ${parts.join(', ')}.` : 'Mise à jour terminée : rien de nouveau.')
     + (st.removed ? ` ${st.removed} flux disparus retirés.` : '') + (errors.length ? ` Échec : ${errors.join(', ')}.` : '');
 }
+// Pendant la mise à jour : bouton désactivé, sans compteur (« 13/14 » qui restait affiché pendant qu'Archive.org
+// finissait faisait recliquer et relancer une mise à jour, remarque de Xavier du 16/12). Serveur lent à répondre :
+// on attend et on redemande, sans jamais rendre le bouton tant que le serveur n'a pas dit « terminé ».
+let watchingUpdate = false;
 async function watchUpdate() {
+  if (watchingUpdate) return;
+  watchingUpdate = true;
   updateBtn.classList.add('running');
-  for (;;) {
+  updateBtn.disabled = true;
+  updateBtn.textContent = 'Mise à jour…';
+  for (let fails = 0; fails < 100;) {
     const st = await api('/api/update', { background: true }).catch(() => null);
-    if (!st) break;
+    if (!st) { fails++; await new Promise((r) => setTimeout(r, 3000)); continue; }
+    fails = 0;
     const left = st.sources.filter((s) => s.state === 'en cours').map((s) => s.name);
     if (!st.running) {
-      updateBtn.classList.remove('running');
-      updateBtn.textContent = 'Mettre à jour';
       toast(updateSummary(st), st.sources.some((s) => s.state === 'erreur'));
       render();
-      return;
+      break;
     }
-    updateBtn.textContent = `Mise à jour… (${st.sources.length - left.length}/${st.sources.length})`;
-    updateBtn.title = left.length ? `En cours : ${left.join(', ')}` : '';
+    updateBtn.title = left.length ? `Encore en cours : ${left.join(', ')}` : '';
     await new Promise((r) => setTimeout(r, 3000));
   }
+  watchingUpdate = false;
   updateBtn.classList.remove('running');
+  updateBtn.disabled = false;
   updateBtn.textContent = 'Mettre à jour';
+  updateBtn.title = 'Récupère les nouvelles chaînes, films, séries et épisodes depuis la dernière fois';
 }
 updateBtn.addEventListener('click', async () => {
-  if (updateBtn.classList.contains('running')) return;
+  if (updateBtn.classList.contains('running') || watchingUpdate) return;
   try { await api('/api/update', { method: 'POST' }); watchUpdate(); } catch (err) { toast(err.message, true); }
 });
 api('/api/update', { background: true }).then((st) => { if (st.running) watchUpdate(); }).catch(() => {});

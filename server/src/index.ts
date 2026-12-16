@@ -399,6 +399,7 @@ route('GET', '/api/jellyfin/image/:sourceId/:itemId', async ({ params, res }) =>
 // ---------------------------------------------------------------------------
 route('POST', '/api/streams/test', async ({ body }) => {
   const b = await body().catch(() => ({}));
+  if (b?.stop) { svc.stopTests(); return svc.testStatus(); }
   void svc.testStreams({ sourceId: b?.sourceId ? Number(b.sourceId) : undefined });
   return svc.testStatus();
 });
