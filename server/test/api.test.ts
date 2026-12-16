@@ -190,3 +190,22 @@ test('extraction des flux d\'une source (CSV et M3U)', async () => {
   const nasCsv = await (await fetch(`${base}/api/sources/${nas.id}/export`)).text();
   assert.ok(!nasCsv.includes('cle-secrete'), 'pas de clé API dans l\'export');
 });
+
+test('export d\'une très grosse source (373 000 entrées sur le NAS) : le fichier part tout de suite, sans bloquer le serveur', async () => {
+  const db = await import('../src/db.ts');
+  const src = db.createSource('Gros portail', 'm3u-url', { url: 'http://gros/liste.m3u' });
+  const many = Array.from({ length: 150_000 }, (_, i) => ({ name: `Film ${150_000 - i}`, url: `http://gros/${i}.mp4`, kind: 'movie' as const, quality: '' as const, group: `Cat ${i % 50}` }));
+  db.replaceEntries(src.id, many as any);
+  const t0 = Date.now();
+  const r = await fetch(`${base}/api/sources/${src.id}/export`);
+  const premier = Date.now() - t0;
+  // Pendant l'envoi, le serveur répond toujours.
+  const t1 = Date.now();
+  assert.equal((await fetch(`${base}/api/settings`)).status, 200);
+  const reponse = Date.now() - t1;
+  const lines = (await r.text()).replace(/^﻿/, '').trim().split('\r\n');
+  assert.equal(lines.length, 1 + 150_000);
+  assert.ok(premier < 500, `en-têtes après ${premier} ms`);
+  assert.ok(reponse < 500, `serveur bloqué ${reponse} ms`);
+  db.deleteSource?.(src.id);
+});

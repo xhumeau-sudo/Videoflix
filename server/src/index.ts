@@ -177,29 +177,41 @@ function exportAddress(src: ReturnType<typeof db.listSources>[number], e: Return
   return e.url;
 }
 
-route('GET', '/api/sources/:id/export', ({ params, query, res }) => {
+// 373 000 entrées sur le NAS : tri fait par SQLite, en-têtes envoyés tout de suite, lignes envoyées par paquets en
+// laissant respirer le serveur entre deux paquets (avant : tout trié et assemblé d'abord, plus d'une minute sans réponse).
+route('GET', '/api/sources/:id/export', async ({ params, query, req, res }) => {
   const src = db.getSource(Number(params[0]));
   if (!src) throw new HttpError(404, 'Source introuvable');
-  const entries = db.listEntriesOfSource(src.id).sort((a, b) =>
-    a.kind.localeCompare(b.kind) || String(a.group ?? '').localeCompare(String(b.group ?? ''), 'fr') || a.name.localeCompare(b.name, 'fr', { numeric: true }));
   const base = src.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '_').slice(0, 60) || 'source';
-  if (query.get('format') === 'm3u') {
-    const lines = ['#EXTM3U'];
-    for (const e of entries) {
-      const attrs = [e.tvgId && `tvg-id="${e.tvgId}"`, e.logo && !e.logo.startsWith('/') && `tvg-logo="${e.logo}"`, `group-title="${(e.group ?? KIND_LABEL[e.kind]).replace(/"/g, "'")}"`].filter(Boolean).join(' ');
-      lines.push(`#EXTINF:-1 ${attrs},${e.name}`, exportAddress(src, e));
-    }
-    res.writeHead(200, { 'Content-Type': 'audio/x-mpegurl; charset=utf-8', 'Content-Disposition': `attachment; filename="${base}.m3u"` });
-    res.end(lines.join('\n') + '\n');
-    return undefined;
-  }
+  const m3u = query.get('format') === 'm3u';
   const cell = (v: unknown) => { const s = String(v ?? ''); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const rows = [['Titre', 'Série', 'Saison', 'Épisode', 'Catégorie', 'Onglet', 'Qualité', 'État', 'Adresse'].join(';')];
-  for (const e of entries) {
-    rows.push([e.kind === 'series' ? (e.episodeTitle || e.name) : e.name, e.seriesName, e.season, e.episode, e.group, KIND_LABEL[e.kind], e.quality, STATUS_LABEL[e.status], exportAddress(src, e)].map(cell).join(';'));
+  const line = m3u
+    ? (e: ReturnType<typeof db.getEntry> & object) => {
+      const attrs = [e.tvgId && `tvg-id="${e.tvgId}"`, e.logo && !e.logo.startsWith('/') && `tvg-logo="${e.logo}"`, `group-title="${(e.group ?? KIND_LABEL[e.kind]).replace(/"/g, "'")}"`].filter(Boolean).join(' ');
+      return `#EXTINF:-1 ${attrs},${e.name}\n${exportAddress(src, e)}\n`;
+    }
+    : (e: ReturnType<typeof db.getEntry> & object) =>
+      [e.kind === 'series' ? (e.episodeTitle || e.name) : e.name, e.seriesName, e.season, e.episode, e.group, KIND_LABEL[e.kind], e.quality, STATUS_LABEL[e.status], exportAddress(src, e)].map(cell).join(';') + '\r\n';
+  res.writeHead(200, m3u
+    ? { 'Content-Type': 'audio/x-mpegurl; charset=utf-8', 'Content-Disposition': `attachment; filename="${base}.m3u"` }
+    : { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${base}.csv"` });
+  // BOM : accents lus correctement par Excel
+  res.write(m3u ? '#EXTM3U\n' : '\uFEFF' + ['Titre', 'Série', 'Saison', 'Épisode', 'Catégorie', 'Onglet', 'Qualité', 'État', 'Adresse'].join(';') + '\r\n');
+  let closed = false;
+  req.on('close', () => { closed = true; });
+  let chunk: string[] = [];
+  for (const e of db.iterateEntriesOfSource(src.id)) {
+    if (closed) break;
+    chunk.push(line(e));
+    if (chunk.length >= 2000) {
+      const ok = res.write(chunk.join(''));
+      chunk = [];
+      if (!ok) await new Promise<void>((r) => { res.once('drain', r); res.once('close', r); });
+      else await new Promise<void>((r) => setImmediate(r));
+    }
   }
-  res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${base}.csv"` });
-  res.end('\uFEFF' + rows.join('\r\n') + '\r\n'); // BOM : accents lus correctement par Excel
+  if (closed) { res.destroy(); return undefined; }
+  res.end(chunk.join(''));
   return undefined;
 });
 

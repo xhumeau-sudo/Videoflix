@@ -182,6 +182,11 @@ export function listEnabledEntries(): Entry[] {
 export function listEntriesOfSource(sourceId: number): Entry[] {
   return (prep('SELECT * FROM entries WHERE source_id = ?').all(sourceId)).map(rowToEntry);
 }
+/** Entrées d'une source triées par SQLite (onglet, catégorie, titre), lues une à une : rien n'est gardé en mémoire. */
+export function* iterateEntriesOfSource(sourceId: number): Generator<Entry> {
+  const st = prep('SELECT * FROM entries WHERE source_id = ? ORDER BY kind, grp COLLATE NOCASE, name COLLATE NOCASE');
+  for (const r of st.iterate(sourceId)) yield rowToEntry(r);
+}
 export function getEntry(id: number): Entry | undefined {
   const r = prep('SELECT * FROM entries WHERE id = ?').get(id);
   return r ? rowToEntry(r) : undefined;
