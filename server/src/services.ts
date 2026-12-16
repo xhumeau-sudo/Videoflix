@@ -102,9 +102,12 @@ async function doRefresh(id: number): Promise<Source> {
       case 'mag': {
         // Les chaînes s'affichent dès qu'elles sont reçues, puis films et séries au fil de l'eau.
         // Mise à jour partielle : la liste déjà en cache reste entière pendant le rechargement.
+        // Seulement au tout premier chargement : ensuite la liste en cache reste affichée telle quelle et
+        // seules les différences sont écrites à la fin (le NAS n'a pas le temps de tout recalculer en route).
+        const firstLoad = db.countEntries(id) === 0;
         let last = 0;
         const onProgress = (partial: RawEntry[]) => {
-          if (Date.now() - last < 20000) return;
+          if (!firstLoad || Date.now() - last < 30000) return;
           last = Date.now();
           db.replaceEntries(id, finalize(partial, {}), { partial: true });
           invalidateCatalog({ background: true });

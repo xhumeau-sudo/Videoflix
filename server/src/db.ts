@@ -105,12 +105,16 @@ export function markRefreshed(id: number, error: string | null): void {
 // adresse) garde son identifiant et son état testé, seuls les nouveaux sont ajoutés et, sauf en
 // mise à jour partielle (rafraîchissement en cours), les disparus supprimés.
 export interface EntryDiff { added: number; removed: number; addedByKind: Record<Kind, number> }
+export function countEntries(sourceId: number): number {
+  return (prep('SELECT COUNT(*) AS n FROM entries WHERE source_id = ?').get(sourceId) as any).n;
+}
 export function replaceEntries(sourceId: number, entries: (RawEntry & { kind: Kind; quality: Quality })[], opts: { partial?: boolean } = {}): EntryDiff {
-  const previous = new Map<string, { id: number; quality: string }>();
+  const previous = new Map<string, any>();
   const stale: number[] = [];
-  for (const r of prep('SELECT id, url, quality FROM entries WHERE source_id = ?').all(sourceId) as any[]) {
+  for (const r of prep(`SELECT id, url, kind, name, tvg_id, grp, logo, quality, year, series_name, season, episode, episode_title, extra
+    FROM entries WHERE source_id = ?`).all(sourceId) as any[]) {
     if (previous.has(r.url)) stale.push(r.id);
-    else previous.set(r.url, { id: r.id, quality: r.quality });
+    else previous.set(r.url, r);
   }
   const upd = prep(`UPDATE entries SET kind = ?, name = ?, tvg_id = ?, grp = ?, logo = ?, quality = ?, year = ?, series_name = ?,
     season = ?, episode = ?, episode_title = ?, extra = ? WHERE id = ?`);
@@ -130,8 +134,11 @@ export function replaceEntries(sourceId: number, entries: (RawEntry & { kind: Ki
       const p = previous.get(e.url);
       const extra = e.extra ? JSON.stringify(e.extra) : null;
       if (p) {
-        upd.run(e.kind, e.name, e.tvgId ?? null, e.group ?? null, e.logo ?? null, e.quality || p.quality || '', e.year ?? null,
-          e.seriesName ?? null, e.season ?? null, e.episode ?? null, e.episodeTitle ?? null, extra, p.id);
+        // N'écrit que ce qui a changé : un rechargement complet ne coûte presque rien au disque.
+        const vals = [e.kind, e.name, e.tvgId ?? null, e.group ?? null, e.logo ?? null, e.quality || p.quality || '', e.year ?? null,
+          e.seriesName ?? null, e.season ?? null, e.episode ?? null, e.episodeTitle ?? null, extra];
+        const old = [p.kind, p.name, p.tvg_id, p.grp, p.logo, p.quality, p.year, p.series_name, p.season, p.episode, p.episode_title, p.extra];
+        if (vals.some((v, i) => v !== old[i])) upd.run(...vals, p.id);
       } else {
         ins.run(sourceId, e.kind, e.name, e.url, e.tvgId ?? null, e.group ?? null, e.logo ?? null, e.quality || '', e.year ?? null,
           e.seriesName ?? null, e.season ?? null, e.episode ?? null, e.episodeTitle ?? null, extra, initial ? null : now);
