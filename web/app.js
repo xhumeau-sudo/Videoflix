@@ -306,6 +306,35 @@ function fixMetaDialog(d) {
 // ---------------------------------------------------------------------------
 // Sources
 // ---------------------------------------------------------------------------
+// Actions d'une source : un picto par action, toujours dans la même colonne d'une source à l'autre
+// (une case vide quand l'action n'existe pas pour ce type de source). Le nom s'affiche au survol.
+const ICON = (d) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICONS = {
+  on: ICON('<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>'),
+  refresh: ICON('<path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/>'),
+  rename: ICON('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>'),
+  excel: ICON('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h8M12 11v8"/>'),
+  m3u: ICON('<path d="M3 6h12M3 12h12M3 18h7"/><path d="M17 14v7l4-3.5Z"/>'),
+  edit: ICON('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>'),
+  scan: ICON('<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>'),
+  del: ICON('<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/>'),
+};
+function sourceActions(s) {
+  const btn = (act, icon, label, cls = '') => `<button class="icon-btn ${cls}" data-act="${act}" data-id="${s.id}" title="${label}" aria-label="${label}">${ICONS[icon]}</button>`;
+  const link = (href, icon, label) => `<a class="icon-btn" href="${href}" download title="${label}" aria-label="${label}">${ICONS[icon]}</a>`;
+  const vide = '<span class="icon-btn empty"></span>';
+  return [
+    btn('toggle', 'on', s.enabled ? 'Désactiver' : 'Activer', s.enabled ? 'on' : ''),
+    btn('refresh', 'refresh', 'Rafraîchir'),
+    btn('rename', 'rename', 'Renommer'),
+    link(`/api/sources/${s.id}/export`, 'excel', 'Exporter (Excel)'),
+    s.type !== 'mag' && s.type !== 'jellyfin' ? link(`/api/sources/${s.id}/export?format=m3u`, 'm3u', 'Exporter (M3U)') : vide,
+    ['jellyfin', 'mag', 'm3u-url', 'archive'].includes(s.type) ? btn('edit', 'edit', 'Modifier') : vide,
+    s.type === 'jellyfin' ? btn('scan', 'scan', 'Scanner la bibliothèque') : vide,
+    btn('delete', 'del', 'Supprimer', 'danger'),
+  ].join('');
+}
+
 async function renderSources() {
   const [sources, test] = await Promise.all([api('/api/sources'), api('/api/streams/test')]);
   const row = (s) => {
@@ -321,16 +350,7 @@ async function renderSources() {
         ${details.map((x) => `<div class="small">${x}</div>`).join('')}
         ${s.lastError ? `<div class="err small">${esc(s.lastError)}</div>` : ''}
       </div>
-      <div class="actions">
-        <button class="btn" data-act="toggle" data-id="${s.id}">${s.enabled ? 'Désactiver' : 'Activer'}</button>
-        <button class="btn" data-act="refresh" data-id="${s.id}">Rafraîchir</button>
-        <button class="btn" data-act="rename" data-id="${s.id}">Renommer</button>
-        <a class="btn" href="/api/sources/${s.id}/export" download>Exporter (Excel)</a>
-        ${s.type !== 'mag' && s.type !== 'jellyfin' ? `<a class="btn" href="/api/sources/${s.id}/export?format=m3u" download>Exporter (M3U)</a>` : ''}
-        ${['jellyfin', 'mag', 'm3u-url', 'archive'].includes(s.type) ? `<button class="btn" data-act="edit" data-id="${s.id}">Modifier</button>` : ''}
-        ${s.type === 'jellyfin' ? `<button class="btn" data-act="scan" data-id="${s.id}">Scanner la bibliothèque</button>` : ''}
-        <button class="btn danger" data-act="delete" data-id="${s.id}">Supprimer</button>
-      </div></div>`;
+      <div class="icon-grid">${sourceActions(s)}</div></div>`;
   };
   const pct = test.total ? Math.round((test.done / test.total) * 100) : 0;
   view.innerHTML = `<div class="page-head"><h1>Sources</h1><span class="muted">${sources.length} source(s)</span></div>
@@ -356,7 +376,7 @@ async function sourceAction(act, s, btn) {
   try {
     if (act === 'toggle') await api(`/api/sources/${s.id}`, { method: 'PATCH', body: { enabled: !s.enabled } });
     if (act === 'refresh') {
-      btn.disabled = true; btn.textContent = 'Rafraîchissement…';
+      btn.disabled = true; btn.classList.add('spin'); toast(`Rafraîchissement de « ${s.name} »…`);
       await api(`/api/sources/${s.id}/refresh`, { method: 'POST' });
       toast(`« ${s.name} » est à jour`);
     }

@@ -134,3 +134,13 @@ dialog h2 { margin-top: 0; }
 .steps { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin: 6px 0 14px; }
 .steps .step { display: flex; flex-direction: column; gap: 4px; }
 .steps select { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: inherit; min-width: 190px; max-width: 280px; font-size: 15px; }
+/* Sources : actions en pictos, même colonne pour la même action sur toutes les sources */
+.icon-grid { display: grid; grid-template-columns: repeat(8, 40px); gap: 6px; align-self: center; }
+.icon-btn { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; border: 1px solid var(--line); background: var(--panel2); color: inherit; cursor: pointer; text-decoration: none; padding: 0; }
+.icon-btn:hover, .icon-btn:focus-visible { border-color: var(--accent); color: var(--accent); }
+.icon-btn.on { color: var(--ok); }
+.icon-btn.danger { color: var(--danger); }
+.icon-btn.empty { visibility: hidden; }
+@media (max-width: 700px) { .source { grid-template-columns: 1fr; } }
+.icon-btn.spin svg { animation: vfx-spin 1s linear infinite; }
+@keyframes vfx-spin { to { transform: rotate(360deg); } }
