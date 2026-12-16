@@ -20,6 +20,9 @@ export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&a
 
 export function toast(msg, error = false) {
   const t = document.getElementById('toast');
+  // Fenêtre ouverte (showModal) : le message doit être dans la fenêtre, sinon il reste caché derrière.
+  const host = document.querySelector('dialog[open]') || document.body;
+  if (t.parentNode !== host) host.appendChild(t);
   t.textContent = msg;
   t.className = `show${error ? ' error' : ''}`;
   clearTimeout(toast._t);

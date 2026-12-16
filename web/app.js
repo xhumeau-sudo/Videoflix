@@ -698,21 +698,30 @@ async function renderAdultesPanel(el) {
     const champ = (id, label) => `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required></div>`;
     const nouveau = changer || !e.codeDefini;
     dialog.innerHTML = `<h2>${changer ? 'Modifier le code' : visibles ? 'Afficher le contenu adultes' : 'Masquer le contenu adultes'}</h2>
-      <form id="cf">${e.codeDefini ? champ('code', changer ? 'Code actuel' : 'Code à 4 chiffres') : ''}
+      <form id="cf" novalidate>${e.codeDefini ? champ('code', changer ? 'Code actuel' : 'Code à 4 chiffres') : ''}
       ${nouveau ? champ('n1', 'Nouveau code (4 chiffres)') + champ('n2', 'Nouveau code, encore une fois') : ''}
-      <div class="actions"><button class="btn primary">Valider</button><button type="button" class="btn" id="cancel">Annuler</button></div></form>`;
+      <p class="bad" id="cf-err" hidden></p>
+      <div class="actions"><button class="btn primary" id="cf-ok">Valider</button><button type="button" class="btn" id="cancel">Annuler</button></div></form>`;
     dialog.showModal();
     dialog.querySelector('#cancel').onclick = () => dialog.close();
+    // Erreurs affichées dans la fenêtre : un toast passerait derrière, et la validation native du navigateur
+    // ne s'affiche pas dans l'appli Android (« Valider ne fait rien », 16/12).
+    const err = (m) => { const p = dialog.querySelector('#cf-err'); p.textContent = m; p.hidden = !m; };
     dialog.querySelector('#cf').onsubmit = async (ev) => {
       ev.preventDefault();
-      const v = (id) => dialog.querySelector(`#${id}`)?.value.trim();
-      if (nouveau && v('n1') !== v('n2')) { toast('Les deux nouveaux codes sont différents', true); return; }
+      const v = (id) => (dialog.querySelector(`#${id}`)?.value || '').replace(/\D/g, '');
+      if (e.codeDefini && v('code').length !== 4) return err('Tapez le code à 4 chiffres');
+      if (nouveau && v('n1').length !== 4) return err('Le nouveau code doit faire 4 chiffres');
+      if (nouveau && v('n1') !== v('n2')) return err('Les deux nouveaux codes sont différents');
+      err('');
+      const ok = dialog.querySelector('#cf-ok');
+      ok.disabled = true;
       try {
-        const r = await api('/api/adultes', { method: 'POST', body: { visibles, code: v('code'), nouveauCode: nouveau ? v('n1') : undefined } });
+        const r = await api('/api/adultes', { method: 'POST', body: { visibles, code: e.codeDefini ? v('code') : undefined, nouveauCode: nouveau ? v('n1') : undefined } });
         dialog.close();
         toast(changer ? 'Code modifié' : r.visibles ? 'Contenu adultes affiché' : 'Contenu adultes masqué');
         draw(r);
-      } catch (err) { toast(err.message, true); }
+      } catch (x) { err(x.message); ok.disabled = false; }
     };
   };
   try { draw(await api('/api/adultes')); } catch (err) { el.innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
