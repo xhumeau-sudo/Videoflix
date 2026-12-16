@@ -716,12 +716,15 @@ async function renderAdultesPanel(el) {
       err('');
       const ok = dialog.querySelector('#cf-ok');
       ok.disabled = true;
+      ok.textContent = 'Enregistrement…';
+      const lent = setTimeout(() => err('Le serveur est occupé (mise à jour en cours) : patientez, ça va passer.'), 4000);
       try {
         const r = await api('/api/adultes', { method: 'POST', body: { visibles, code: e.codeDefini ? v('code') : undefined, nouveauCode: nouveau ? v('n1') : undefined } });
         dialog.close();
         toast(changer ? 'Code modifié' : r.visibles ? 'Contenu adultes affiché' : 'Contenu adultes masqué');
         draw(r);
-      } catch (x) { err(x.message); ok.disabled = false; }
+      } catch (x) { err(x.message); ok.disabled = false; ok.textContent = 'Valider'; }
+      finally { clearTimeout(lent); }
     };
   };
   try { draw(await api('/api/adultes')); } catch (err) { el.innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
