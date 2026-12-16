@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
 import { spawn, spawnSync } from 'node:child_process';
@@ -35,7 +35,10 @@ export function setHeaderProvider(id: string, fn: (() => Record<string, string>)
 function key(): Buffer { return createHash('sha256').update(getSecret()).digest(); }
 
 function encrypt(text: string): string {
-  const iv = randomBytes(12);
+  // IV tiré du contenu (façon SIV) : la même adresse donne toujours le même lien. Avec un IV au hasard, chaque
+  // rafraîchissement d'une playlist en direct changeait l'adresse des mêmes segments, hls.js la rejetait
+  // (« media sequence mismatch ») et le direct s'arrêtait après la mémoire tampon (CNews, 16/12).
+  const iv = createHmac('sha256', key()).update(text).digest().subarray(0, 12);
   const c = createCipheriv('aes-256-gcm', key(), iv);
   const body = Buffer.concat([c.update(text, 'utf8'), c.final()]);
   return Buffer.concat([iv, body, c.getAuthTag()]).toString('base64url');

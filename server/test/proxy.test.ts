@@ -49,3 +49,10 @@ test('direct MPEG-TS au son E-AC-3 : image copiée, son converti en AAC', { skip
     upstream.close(); app.close();
   }
 });
+
+test('direct HLS : la même adresse donne toujours le même lien relais (sinon hls.js rejette la playlist rafraîchie et le direct s\'arrête après 10 s)', () => {
+  assert.equal(proxyUrl('http://cdn/live/seg187429.ts', 'mag:1'), proxyUrl('http://cdn/live/seg187429.ts', 'mag:1'));
+  assert.notEqual(proxyUrl('http://cdn/live/seg187429.ts'), proxyUrl('http://cdn/live/seg187430.ts'));
+  const pl = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:187429\n#EXTINF:3,\nseg187429.ts\n#EXTINF:3,\nseg187430.ts\n';
+  assert.equal(rewritePlaylist(pl, 'http://cdn/live/index.m3u8'), rewritePlaylist(pl, 'http://cdn/live/index.m3u8'));
+});
