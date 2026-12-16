@@ -176,3 +176,17 @@ test('Jellyfin : changer de serveur oublie l\'ancien utilisateur', async () => {
   assert.equal(r.data.config.userId, undefined);
   assert.equal(r.data.config.apiKey, '••••1234', 'la clé existante est conservée');
 });
+
+test('extraction des flux d\'une source (CSV et M3U)', async () => {
+  const src = (await call('/api/sources')).data.find((s: any) => s.type === 'm3u-url');
+  const csv = await (await fetch(`${base}/api/sources/${src.id}/export`)).text();
+  const lines = csv.replace(/^\uFEFF/, '').trim().split('\r\n');
+  assert.equal(lines[0], 'Titre;Série;Saison;Épisode;Catégorie;Onglet;Qualité;État;Adresse');
+  assert.equal(lines.length, 1 + src.entryCount);
+  assert.ok(lines.some((l) => l.startsWith('TF1 HD;') && l.includes(';General;TV en direct;') && l.endsWith('/live/tf1.m3u8')));
+  const m3u = await (await fetch(`${base}/api/sources/${src.id}/export?format=m3u`)).text();
+  assert.match(m3u, /^#EXTM3U\n#EXTINF:-1 /);
+  const nas = (await call('/api/sources')).data.find((s: any) => s.type === 'jellyfin');
+  const nasCsv = await (await fetch(`${base}/api/sources/${nas.id}/export`)).text();
+  assert.ok(!nasCsv.includes('cle-secrete'), 'pas de clé API dans l\'export');
+});

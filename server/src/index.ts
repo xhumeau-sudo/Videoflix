@@ -165,6 +165,42 @@ route('POST', '/api/sources/:id/refresh', async ({ params }) => {
   return publicSource(db.getSource(id)!);
 });
 
+// Extraction de tous les flux d'une source : tableau CSV (Excel) ou playlist M3U.
+const KIND_LABEL: Record<string, string> = { live: 'TV en direct', movie: 'Films', series: 'Séries' };
+const STATUS_LABEL: Record<string, string> = { ok: 'testé', dead: 'hors service', unknown: 'non testé' };
+
+function exportAddress(src: ReturnType<typeof db.listSources>[number], e: ReturnType<typeof db.listEntriesOfSource>[number]): string {
+  if (src.type === 'jellyfin') return `${src.config.url}/Videos/${e.extra?.jellyfinId}/stream`;
+  if (src.type === 'mag') return String(e.extra?.cmd ?? ''); // commande du portail ; le lien réel est créé à la lecture
+  return e.url;
+}
+
+route('GET', '/api/sources/:id/export', ({ params, query, res }) => {
+  const src = db.getSource(Number(params[0]));
+  if (!src) throw new HttpError(404, 'Source introuvable');
+  const entries = db.listEntriesOfSource(src.id).sort((a, b) =>
+    a.kind.localeCompare(b.kind) || String(a.group ?? '').localeCompare(String(b.group ?? ''), 'fr') || a.name.localeCompare(b.name, 'fr', { numeric: true }));
+  const base = src.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '_').slice(0, 60) || 'source';
+  if (query.get('format') === 'm3u') {
+    const lines = ['#EXTM3U'];
+    for (const e of entries) {
+      const attrs = [e.tvgId && `tvg-id="${e.tvgId}"`, e.logo && !e.logo.startsWith('/') && `tvg-logo="${e.logo}"`, `group-title="${(e.group ?? KIND_LABEL[e.kind]).replace(/"/g, "'")}"`].filter(Boolean).join(' ');
+      lines.push(`#EXTINF:-1 ${attrs},${e.name}`, exportAddress(src, e));
+    }
+    res.writeHead(200, { 'Content-Type': 'audio/x-mpegurl; charset=utf-8', 'Content-Disposition': `attachment; filename="${base}.m3u"` });
+    res.end(lines.join('\n') + '\n');
+    return undefined;
+  }
+  const cell = (v: unknown) => { const s = String(v ?? ''); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const rows = [['Titre', 'Série', 'Saison', 'Épisode', 'Catégorie', 'Onglet', 'Qualité', 'État', 'Adresse'].join(';')];
+  for (const e of entries) {
+    rows.push([e.kind === 'series' ? (e.episodeTitle || e.name) : e.name, e.seriesName, e.season, e.episode, e.group, KIND_LABEL[e.kind], e.quality, STATUS_LABEL[e.status], exportAddress(src, e)].map(cell).join(';'));
+  }
+  res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${base}.csv"` });
+  res.end('\uFEFF' + rows.join('\r\n') + '\r\n'); // BOM : accents lus correctement par Excel
+  return undefined;
+});
+
 route('POST', '/api/sources/:id/scan', async ({ params }) => {
   const src = db.getSource(Number(params[0]));
   if (!src || src.type !== 'jellyfin') throw new HttpError(404, 'Source Jellyfin introuvable');

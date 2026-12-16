@@ -251,6 +251,8 @@ async function renderSources() {
         <button class="btn" data-act="toggle" data-id="${s.id}">${s.enabled ? 'Désactiver' : 'Activer'}</button>
         <button class="btn" data-act="refresh" data-id="${s.id}">Rafraîchir</button>
         <button class="btn" data-act="rename" data-id="${s.id}">Renommer</button>
+        <a class="btn" href="/api/sources/${s.id}/export" download>Exporter (Excel)</a>
+        ${s.type !== 'mag' && s.type !== 'jellyfin' ? `<a class="btn" href="/api/sources/${s.id}/export?format=m3u" download>Exporter (M3U)</a>` : ''}
         ${['jellyfin', 'mag', 'm3u-url', 'archive'].includes(s.type) ? `<button class="btn" data-act="edit" data-id="${s.id}">Modifier</button>` : ''}
         ${s.type === 'jellyfin' ? `<button class="btn" data-act="scan" data-id="${s.id}">Scanner la bibliothèque</button>` : ''}
         <button class="btn danger" data-act="delete" data-id="${s.id}">Supprimer</button>
