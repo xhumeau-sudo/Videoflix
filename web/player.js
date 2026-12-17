@@ -9,6 +9,10 @@ let zapper = null, playSeq = 0;
 let hls = null, ts = null, progressTimer = null, imageTimer = null, bufferTimer = null, silenceTimer = null, magTimer = null, current = null;
 
 function cleanup() {
+  castCourant = null;
+  clearInterval(castMag);
+  el().classList.remove('casting');
+  document.getElementById('player-cast-panel').hidden = true;
   clearInterval(progressTimer);
   clearTimeout(silenceTimer);
   clearInterval(magTimer);
@@ -157,6 +161,9 @@ export async function play(entryId, title, options = {}) {
   document.getElementById('player-origin').textContent = '';
   el().hidden = false;
   document.getElementById('player-title').textContent = title || '';
+  majBoutonCast();
+  // TV connectée : tout ce qu'on lance (fiche, chaîne + / −) part sur la TV.
+  if (castTv) { await castEntry(entryId, title, 0, seq); return; }
   let info;
   try {
     info = await api(`/api/play/${entryId}`, { background: true });
@@ -332,6 +339,8 @@ export async function zap(sens) {
 
 export async function close() {
   await report();
+  // Lecteur fermé : la TV arrête la vidéo (elle reste connectée pour la prochaine lecture).
+  if (castCourant) { castCmd('stop-media'); api('/api/cast/stop', { method: 'POST', background: true }).catch(() => {}); }
   playSeq++;
   cleanup();
   current = null;
@@ -341,6 +350,7 @@ export async function close() {
 }
 
 export function initPlayer() {
+  initCast();
   document.getElementById('player-close').addEventListener('click', close);
   document.getElementById('zap-prev').addEventListener('click', () => zap(-1));
   document.getElementById('zap-next').addEventListener('click', () => zap(1));
@@ -352,4 +362,144 @@ export function initPlayer() {
     else if (zapper && ['ChannelDown', 'PageDown', '-'].includes(e.key)) { e.preventDefault(); zap(-1); }
   });
   video().addEventListener('ended', () => report());
+}
+
+// ---------------------------------------------------------------------------
+// Cast vers la TV (Chromecast intégré), par l'appli Android
+// ---------------------------------------------------------------------------
+// L'appli Android (VideoflixAndroid) choisit la TV et lui envoie l'adresse ; le serveur prépare un flux que la TV
+// sait lire (son AAC, directs en HLS). Le navigateur d'un ordinateur n'a pas ce pont : le bouton reste caché.
+const pont = () => window.VideoflixAndroid;
+let castTv = null;        // { nom } : TV connectée
+let castCourant = null;   // { entryId, title, info, pos, enPause }
+let castMag = null;
+
+function castDispo() {
+  try { return !!pont()?.castDispo?.(); } catch { return false; }
+}
+
+function castCmd(cmd) {
+  try { pont()?.castCommande?.(cmd); } catch {}
+}
+
+function majBoutonCast() {
+  const b = document.getElementById('player-cast');
+  b.hidden = !castDispo();
+  b.classList.toggle('on', !!castTv);
+  document.getElementById('player-cast-label').textContent = castTv ? 'Sur la TV' : 'TV';
+}
+
+/** Position actuelle (secondes) de ce qui joue, sur le téléphone ou sur la TV. */
+function positionActuelle() {
+  if (castCourant) return (castCourant.info.offsetSec || 0) + (castCourant.pos || 0);
+  const v = video();
+  if (!current?.info || current.info.type === 'hls' || current.info.type === 'ts') return 0;
+  return (current.info.offsetSec || 0) + v.currentTime;
+}
+
+async function castEntry(entryId, title, fromSec, seq = ++playSeq) {
+  const ancien = castCourant;
+  cleanup();
+  el().classList.add('casting');
+  document.getElementById('player-cast-panel').hidden = false;
+  document.getElementById('cast-where').textContent = `Sur la TV « ${castTv?.nom || 'TV'} »`;
+  document.getElementById('cast-state').textContent = 'Préparation du flux pour la TV…';
+  document.getElementById('player-origin').textContent = '';
+  showError('');
+  const d = ancien?.entryId === entryId && ancien.info.durationSec ? `&d=${ancien.info.durationSec}` : '';
+  let info;
+  try {
+    info = await api(`/api/cast/${entryId}?t=${Math.floor(fromSec)}${d}`, { background: true });
+  } catch (err) {
+    if (seq === playSeq) { document.getElementById('cast-state').textContent = ''; showError(err.message); }
+    return;
+  }
+  if (seq !== playSeq || !castTv) return;
+  castCourant = { entryId, title, info, pos: 0, enPause: false };
+  current = { entryId, info: { ...info, type: info.live ? 'hls' : 'file' } };
+  document.getElementById('player-origin').textContent = [info.source, info.live ? 'Direct converti pour la TV (son AAC)' : 'Film (son AAC)'].filter(Boolean).join(' · ');
+  document.getElementById('cast-state').textContent = 'Envoi à la TV…';
+  pont().castCharger(JSON.stringify({ path: info.url, contentType: info.contentType, live: !!info.live, title: title || info.title || '', startSec: info.startSec || 0, durationSec: info.durationSec || 0 }));
+  for (const id of ['cast-back', 'cast-fwd']) document.getElementById(id).hidden = !!info.live;
+  castSeek(info);
+  // Portail MAG : signal « en lecture » chaque minute tant que la TV joue (arrêt automatique de l'émulateur).
+  clearInterval(castMag);
+  if (info.mag) castMag = setInterval(() => {
+    if (castCourant?.entryId === entryId && !castCourant.enPause) api('/api/mag/lecture', { method: 'POST', background: true }).catch(() => {});
+  }, 60000);
+}
+
+/** Aller à une position (secondes depuis le début du film). */
+function castAller(sec) {
+  const c = castCourant;
+  if (!c || c.info.live) return;
+  const dur = c.info.durationSec || Infinity;
+  sec = Math.max(0, Math.min(sec, dur - 5));
+  // Film converti à la volée : la TV ne peut pas s'y déplacer, on relance au bon endroit.
+  if (c.info.seekable) castCmd(`seek:${Math.floor(sec)}`);
+  else castEntry(c.entryId, c.title, sec);
+}
+
+function castSeek(info) {
+  const bar = document.getElementById('player-seek');
+  const range = document.getElementById('seek-range');
+  if (info.live || !info.durationSec) { bar.hidden = true; return; }
+  bar.hidden = false;
+  range.max = String(info.durationSec);
+  range.value = String(info.offsetSec || 0);
+  document.getElementById('seek-pos').textContent = clock(info.offsetSec || 0);
+  document.getElementById('seek-dur').textContent = clock(info.durationSec);
+  range.oninput = () => { range.dataset.drag = '1'; document.getElementById('seek-pos').textContent = clock(Number(range.value)); };
+  range.onchange = () => { delete range.dataset.drag; castAller(Number(range.value)); };
+}
+
+/** Messages de l'appli Android : connexion à la TV, état de la lecture sur la TV. */
+function surCast(m) {
+  if (m.type === 'session') {
+    const avant = castTv;
+    castTv = m.connecte ? { nom: m.nom || 'TV' } : null;
+    majBoutonCast();
+    if (el().hidden) return;
+    if (castTv && !avant && current?.entryId && !castCourant) {
+      // TV choisie pendant une lecture : elle reprend sur la TV au même endroit.
+      const pos = positionActuelle();
+      const title = document.getElementById('player-title').textContent;
+      castEntry(current.entryId, title, pos);
+    } else if (!castTv && castCourant) {
+      // Cast arrêté : la lecture revient sur le téléphone.
+      const { entryId, title } = castCourant;
+      api('/api/cast/stop', { method: 'POST', background: true }).catch(() => {});
+      clearInterval(castMag);
+      play(entryId, title, { zap: zapper });
+      toast('Cast arrêté : lecture sur le téléphone');
+    }
+    return;
+  }
+  if (m.type === 'media' && castCourant) {
+    const c = castCourant;
+    const st = document.getElementById('cast-state');
+    if (m.erreur) { st.textContent = ''; showError(m.erreur); return; }
+    if (typeof m.pos === 'number') c.pos = m.pos;
+    c.enPause = m.etat === 'PAUSED';
+    document.getElementById('cast-pause').textContent = c.enPause ? 'Lecture' : 'Pause';
+    const lib = { PLAYING: 'Lecture en cours', PAUSED: 'En pause', BUFFERING: 'Chargement sur la TV…', LOADING: 'Chargement sur la TV…', IDLE: '' };
+    if (m.etat in lib) st.textContent = lib[m.etat];
+    if (m.etat === 'PLAYING') showError('');
+    const range = document.getElementById('seek-range');
+    if (!c.info.live && !range.dataset.drag && !document.getElementById('player-seek').hidden) {
+      const p = (c.info.offsetSec || 0) + c.pos;
+      range.value = String(Math.floor(p));
+      document.getElementById('seek-pos').textContent = clock(p);
+    }
+  }
+}
+
+function initCast() {
+  window.vfxCast = (m) => { try { surCast(typeof m === 'string' ? JSON.parse(m) : m); } catch (err) { console.warn('cast', err); } };
+  try { const e = pont()?.castEtat?.(); if (e) surCast({ type: 'session', ...JSON.parse(e) }); } catch {}
+  document.getElementById('player-cast').addEventListener('click', () => { try { pont().castChoisir(); } catch {} });
+  document.getElementById('cast-pause').addEventListener('click', () => castCmd(castCourant?.enPause ? 'lecture' : 'pause'));
+  document.getElementById('cast-back').addEventListener('click', () => castAller(positionActuelle() - 30));
+  document.getElementById('cast-fwd').addEventListener('click', () => castAller(positionActuelle() + 30));
+  document.getElementById('cast-end').addEventListener('click', () => castCmd('fin'));
 }

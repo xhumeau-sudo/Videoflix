@@ -66,7 +66,8 @@ public class MainActivity extends Activity {
     private String serveur;          // adresse actuellement affichée
     private String lieu = "";        // « maison », « à distance » ou « perso »
     private volatile boolean enLecture;
-    private int recherche;           // numéro de la dernière détection (les anciennes sont ignorées)
+    private int recherche;
+    private Cast cast;               // cast vers la TV (Chromecast intégré)           // numéro de la dernière détection (les anciennes sont ignorées)
 
     // ------------------------------------------------------------------------------------------
     // Cycle de vie
@@ -97,6 +98,15 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         s.setUserAgentString(s.getUserAgentString() + " VideoflixAndroid/" + versionAppli());
+        cast = new Cast(this, new Cast.Page() {
+            @Override public void envoyer(org.json.JSONObject m) {
+                runOnUiThread(() -> web.evaluateJavascript("window.vfxCast&&window.vfxCast(" + m + ")", null));
+            }
+            // La TV est à la maison : à distance (Tailscale), elle ne joindrait pas le serveur, on lui donne l'adresse locale.
+            @Override public String baseServeur() {
+                return serveur == null || "à distance".equals(lieu) ? maison() : serveur;
+            }
+        });
         web.addJavascriptInterface(new Pont(), "VideoflixAndroid");
         web.setWebViewClient(new Client());
         chrome = new Chrome();
@@ -143,6 +153,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (dialogue != null) dialogue.dismiss();
+        if (cast != null) cast.liberer();
         web.destroy();
         super.onDestroy();
     }
@@ -412,6 +423,22 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String lieu() { return lieu; }
+
+        // Cast vers la TV
+        @JavascriptInterface
+        public boolean castDispo() { return cast != null && cast.dispo(); }
+
+        @JavascriptInterface
+        public String castEtat() { return cast != null ? cast.etatTexte : "{}"; }
+
+        @JavascriptInterface
+        public void castChoisir() { runOnUiThread(() -> cast.choisir()); }
+
+        @JavascriptInterface
+        public void castCharger(String json) { runOnUiThread(() -> cast.charger(json)); }
+
+        @JavascriptInterface
+        public void castCommande(String cmd) { runOnUiThread(() -> cast.commande(cmd)); }
     }
 
     /** Ajouté à chaque page : bouton « Serveur » dans l'en-tête, suivi de la lecture, petite fenêtre. */

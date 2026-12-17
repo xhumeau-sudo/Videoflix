@@ -48,6 +48,12 @@ android {
     }
 }
 
+dependencies {
+    // Cast vers la TV (Chromecast intégré) : choix de la TV et commande de la lecture.
+    implementation "com.google.android.gms:play-services-cast-framework:21.5.0"
+    implementation "androidx.mediarouter:mediarouter:1.7.0"
+}
+
 // web/mobile.css est embarqué dans l'APK : l'appli l'ajoute à style.css même si le NAS
 // n'a pas encore la version qui le contient.
 def cssMobile = layout.buildDirectory.dir("generated/vfx-assets")
