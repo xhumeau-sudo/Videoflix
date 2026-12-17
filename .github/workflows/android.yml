@@ -57,3 +57,14 @@ jobs:
           gh release create android Videoflix.apk --target "$GITHUB_SHA" \
             --title "Appli Android 1.0.${{ github.run_number }}" \
             --notes "APK Vidéoflix compilé depuis ${GITHUB_REF_NAME} (${GITHUB_SHA::7}). Sur le téléphone : télécharger Videoflix.apk puis l'ouvrir pour l'installer."
+
+      # Branche de travail : APK à tester publié à part (pré-version « android-test »), l'APK officiel ne bouge pas.
+      - name: Pré-version « android-test »
+        if: github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete android-test --yes --cleanup-tag || true
+          gh release create android-test Videoflix.apk --target "$GITHUB_SHA" --prerelease \
+            --title "Appli Android à tester 1.0.${{ github.run_number }}" \
+            --notes "APK de test compilé depuis ${GITHUB_REF_NAME} (${GITHUB_SHA::7}), pas encore publié comme version officielle."
