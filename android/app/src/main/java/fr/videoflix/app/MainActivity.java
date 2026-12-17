@@ -67,7 +67,10 @@ public class MainActivity extends Activity {
     private String lieu = "";        // « maison », « à distance » ou « perso »
     private volatile boolean enLecture;
     private int recherche;
-    private Cast cast;               // cast vers la TV (Chromecast intégré)           // numéro de la dernière détection (les anciennes sont ignorées)
+    private Cast cast;               // cast vers la TV (Chromecast intégré)
+    private final Relais relais = new Relais(() -> serveur != null ? serveur : maison());
+    private android.os.PowerManager.WakeLock verrouRelais;
+    private android.net.wifi.WifiManager.WifiLock wifiRelais;           // numéro de la dernière détection (les anciennes sont ignorées)
 
     // ------------------------------------------------------------------------------------------
     // Cycle de vie
@@ -102,10 +105,19 @@ public class MainActivity extends Activity {
             @Override public void envoyer(org.json.JSONObject m) {
                 runOnUiThread(() -> web.evaluateJavascript("window.vfxCast&&window.vfxCast(" + m + ")", null));
             }
-            // La TV est à la maison : à distance (Tailscale), elle ne joindrait pas le serveur, on lui donne l'adresse locale.
-            @Override public String baseServeur() {
-                return serveur == null || "à distance".equals(lieu) ? maison() : serveur;
+            // TV sur le même réseau que le NAS : elle lit directement sur le NAS. Sinon (autre Wi-Fi, NAS joint
+            // par Tailscale), le téléphone relaie les flux pour elle.
+            @Override public String baseServeur(java.net.InetAddress tv) {
+                if (memeReseauQueNas(tv)) { arreterRelais(); return maison(); }
+                // Ouverture du port du relais hors du fil principal (Android y interdit le réseau).
+                final String[] r = new String[1];
+                Thread t = new Thread(() -> { try { r[0] = relais.demarrer(tv); } catch (Exception ignore) { } });
+                t.start();
+                try { t.join(3000); } catch (InterruptedException ignore) { }
+                if (r[0] != null) { garderRelais(true); return r[0]; }
+                return maison();
             }
+            @Override public void finCast() { arreterRelais(); }
         });
         web.addJavascriptInterface(new Pont(), "VideoflixAndroid");
         web.setWebViewClient(new Client());
@@ -154,6 +166,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         if (dialogue != null) dialogue.dismiss();
         if (cast != null) cast.liberer();
+        arreterRelais();
         web.destroy();
         super.onDestroy();
     }
@@ -401,6 +414,46 @@ public class MainActivity extends Activity {
                     | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         }
         racine.requestApplyInsets();
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Relais de cast (TV sur un autre réseau que le NAS)
+    // ------------------------------------------------------------------------------------------
+    /** La TV est-elle sur le réseau du NAS (adresse « maison », même /24) ? */
+    private boolean memeReseauQueNas(java.net.InetAddress tv) {
+        if (!(tv instanceof java.net.Inet4Address)) return false;
+        try {
+            String h = Uri.parse(maison()).getHost();
+            if (h == null || !h.matches("\\d+\\.\\d+\\.\\d+\\.\\d+")) return false;
+            byte[] a = java.net.InetAddress.getByName(h).getAddress(), b = tv.getAddress();
+            return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+        } catch (Exception e) { return false; }
+    }
+
+    /** Pendant le relais, le téléphone garde le Wi-Fi et le processeur éveillés (écran éteint compris). */
+    private void garderRelais(boolean oui) {
+        try {
+            if (oui) {
+                if (verrouRelais == null) {
+                    verrouRelais = ((android.os.PowerManager) getSystemService(POWER_SERVICE))
+                            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "videoflix:relais-cast");
+                    verrouRelais.setReferenceCounted(false);
+                    wifiRelais = ((android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE))
+                            .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "videoflix:relais-cast");
+                    wifiRelais.setReferenceCounted(false);
+                }
+                verrouRelais.acquire(4 * 60 * 60 * 1000L);
+                wifiRelais.acquire();
+            } else {
+                if (verrouRelais != null && verrouRelais.isHeld()) verrouRelais.release();
+                if (wifiRelais != null && wifiRelais.isHeld()) wifiRelais.release();
+            }
+        } catch (Exception ignore) { }
+    }
+
+    private void arreterRelais() {
+        relais.arreter();
+        garderRelais(false);
     }
 
     private void garderEcranAllume(boolean oui) {

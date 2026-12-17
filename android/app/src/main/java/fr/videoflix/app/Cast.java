@@ -30,7 +30,13 @@ import java.util.List;
  * trouve la TV, on lui envoie l'adresse et on renvoie à la page l'état de la lecture sur la TV.
  */
 class Cast {
-    interface Page { void envoyer(JSONObject message); String baseServeur(); }
+    interface Page {
+        void envoyer(JSONObject message);
+        /** Adresse du serveur pour la TV : le NAS lui-même, ou le relais du téléphone si la TV ne le joint pas. */
+        String baseServeur(java.net.InetAddress tv);
+        /** Plus de TV connectée : le relais peut s'arrêter. */
+        void finCast();
+    }
 
     private final Activity act;
     private final Page page;
@@ -146,7 +152,8 @@ class Cast {
         try {
             JSONObject o = new JSONObject(json);
             String chemin = o.getString("path");
-            String url = chemin.startsWith("http") ? chemin : page.baseServeur() + chemin;
+            java.net.InetAddress tv = session.getCastDevice() != null ? session.getCastDevice().getInetAddress() : null;
+            String url = chemin.startsWith("http") ? chemin : page.baseServeur(tv) + chemin;
             boolean direct = o.optBoolean("live");
             MediaMetadata md = new MediaMetadata(direct ? MediaMetadata.MEDIA_TYPE_GENERIC : MediaMetadata.MEDIA_TYPE_MOVIE);
             md.putString(MediaMetadata.KEY_TITLE, o.optString("title", "Vidéoflix"));
@@ -249,7 +256,7 @@ class Cast {
     private final SessionManagerListener<CastSession> ecoute = new SessionManagerListener<CastSession>() {
         @Override public void onSessionStarted(CastSession s, String id) { suivre(s); envoyerSession(); }
         @Override public void onSessionResumed(CastSession s, boolean b) { suivre(s); envoyerSession(); }
-        @Override public void onSessionEnded(CastSession s, int err) { lacher(s); envoyerSession(); }
+        @Override public void onSessionEnded(CastSession s, int err) { lacher(s); page.finCast(); envoyerSession(); }
         @Override public void onSessionStartFailed(CastSession s, int err) {
             lacher(s);
             erreur("Connexion à la TV impossible (code " + err + "). La TV et le téléphone sont-ils sur le même Wi-Fi ?");
