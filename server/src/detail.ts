@@ -4,6 +4,7 @@ import { season as tmdbSeason, tmdbEnabled, lookup } from './tmdb.ts';
 import { getSource, getStreamChoice } from './db.ts';
 import { entryById, getCatalog } from './services.ts';
 import { log } from './log.ts';
+import { avancementEpisodes, suiteDe } from './suite.ts';
 
 /** D'où vient un flux : adresse réelle pour les listes, description pour le NAS et le portail. */
 function originOf(s: StreamInfo): string {
@@ -88,6 +89,7 @@ export async function itemDetail(item: Item) {
     metaSource: source,
     manualStream: !!item.manualStream,
     favori: isFavori(item.key),
+    suite: item.kind === 'live' ? null : suiteDe(item.key),
     best: item.best ? streamView(item.best) : null,
     streams: item.streams.map(streamView),
     groups: item.groups,
@@ -95,13 +97,15 @@ export async function itemDetail(item: Item) {
   if (item.kind !== 'series') return base;
 
   const seasons = new Map<number, any[]>();
+  const avancement = avancementEpisodes(item.key);
   for (const ep of item.episodes ?? []) {
+    const av = avancement.get(`${ep.season}x${ep.episode}`);
     if (!seasons.has(ep.season)) seasons.set(ep.season, []);
     const e = entryById(ep.best!.id);
     seasons.get(ep.season)!.push({
       season: ep.season, episode: ep.episode, title: ep.title, overview: e?.extra?.overview,
       best: streamView(ep.best!), streams: ep.streams.map(streamView),
-      played: !!e?.extra?.userData?.Played, progress: e?.extra?.userData?.PlayedPercentage,
+      played: !!e?.extra?.userData?.Played || !!av?.vu, progress: av && !av.vu ? av.pct : e?.extra?.userData?.PlayedPercentage,
     });
   }
   // Titres et résumés des épisodes par TMDB (si la fiche vient de TMDB).

@@ -129,7 +129,7 @@ function card(c) {
   const badges = [c.fav ? '<span class="badge fav" title="Favori">★</span>' : '', c.isNew ? '<span class="badge new">Nouveau</span>' : '', c.nas ? '<span class="badge nas">NAS</span>' : '', c.quality ? `<span class="badge">${esc(c.quality)}</span>` : ''].join('');
   const sub = c.kind === 'live' ? '' : [c.year, c.rating ? `★ ${c.rating}` : '', c.kind === 'series' && c.episodes ? `${c.episodes} ép.` : ''].filter(Boolean).join(' · ');
   return `<a class="card ${c.kind}" href="#/item/${encodeURIComponent(c.key)}" data-title="${esc(c.title)}">
-    <div class="art">${img}<div class="badges">${badges}</div></div>
+    <div class="art">${img}<div class="badges">${badges}</div>${c.vu ? `<div class="vu"><span style="width:${Math.max(3, Number(c.vu))}%"></span></div>` : ''}</div>
     <div class="card-title">${esc(c.title)}</div>${sub ? `<div class="card-sub">${esc(sub)}</div>` : ''}${c.kind === 'live' ? `<div class="card-epg" data-guide="${esc(c.key)}"></div>` : ''}</a>`;
 }
 
@@ -232,7 +232,9 @@ async function renderSteps(kind, query) {
       `<option value="${v}" ${(choices.sort || 'rating') === v ? 'selected' : ''}>Trier par ${l}</option>`).join('')}</select>` : '';
     const more = items.length < total ? `<p><a class="btn more-btn" href="${stepHref(kind, steps[steps.length - 1], choices[steps[steps.length - 1]], choices)}&limit=${limit + PAGE}">Afficher plus (${total - items.length} restants)</a></p>` : '';
     // Pas de titre « Séries · Comédie · Toutes » ni de « Fiches en cours… » : place gagnée (demande de Xavier, 16/12).
-    view.innerHTML = `${bars}
+    const suite = data.continuer?.length && choices.category !== 'Continuer à regarder'
+      ? `<section class="continuer"><h2>Continuer à regarder</h2><div class="strip">${data.continuer.map(card).join('')}</div></section>` : '';
+    view.innerHTML = `${suite}${bars}
       ${missing ? '' // pas de phrase « Choisis un pays… » : les listes déroulantes suffisent (demande de Xavier, 16/12)
         : `<div class="row-head"><h2>${total} ${total > 1 ? noun[1] : noun[0]}</h2>${sortSel}</div>
            <div class="grid ${kind === 'live' ? 'live' : ''}">${items.map(card).join('') || `<p class="empty">Aucun ${noun[0]}.</p>`}</div>${more}`}`;
@@ -305,7 +307,7 @@ async function renderItem(key) {
       <td>${esc(s.label)}${s.nas ? ' <span class="badge nas">NAS</span>' : ''}${s.id === bestId ? ' <span class="badge ok">par défaut</span>' : ''}
         ${s.origin ? `<div class="origin">${esc(s.origin)}</div>` : ''}</td>
       <td class="icon-cell"><div class="icon-grid two">
-        <button class="icon-btn play" data-play="${s.id}" ${s.status === 'dead' ? 'disabled' : ''} title="Lire" aria-label="Lire">${ICONS.play}</button>
+        <button class="icon-btn play" data-play="${s.id}" ${ctx} ${s.status === 'dead' ? 'disabled' : ''} title="Lire" aria-label="Lire">${ICONS.play}</button>
         ${s.id === bestId ? `<span class="icon-btn star on" title="Flux par défaut" aria-label="Flux par défaut">${ICONS.starOn}</span>`
           : s.status !== 'dead' ? `<button class="icon-btn star" data-choose="${s.id}" ${ctx} title="Choisir par défaut" aria-label="Choisir par défaut">${ICONS.star}</button>` : '<span class="icon-btn empty"></span>'}
       </div></td></tr>`).join('');
@@ -320,14 +322,20 @@ async function renderItem(key) {
           <div><div class="ep-title">${esc(ep.title || `Épisode ${ep.episode}`)}</div>
             ${ep.overview ? `<div class="muted small">${esc(ep.overview)}</div>` : ''}
             <div class="muted small">${esc(ep.best.label)}${ep.best.nas ? ' <span class="badge nas">NAS</span>' : ''}</div>
+            ${ep.progress && !ep.played ? `<div class="vu"><span style="width:${Math.max(3, ep.progress)}%"></span></div>` : ''}
             ${ep.streams.length > 1 ? `<details><summary class="small muted">Autres flux (${ep.streams.length})</summary><table>${streamRows(ep.streams, ep.best.id, `data-season="${ep.season}" data-episode="${ep.episode}"`)}</table></details>` : ''}
           </div>
-          <div class="actions"><button class="btn primary" data-play="${ep.best.id}" data-title="${esc(`${d.title} – S${ep.season}E${ep.episode}`)}">Lire</button>
+          <div class="actions"><button class="btn primary" data-play="${ep.best.id}" data-season="${ep.season}" data-episode="${ep.episode}" data-title="${esc(`${d.title} – S${ep.season}E${ep.episode}`)}">Lire</button>
             ${ep.best.nas ? `<button class="btn" data-played="${ep.best.id}" data-value="${ep.played ? 0 : 1}">${ep.played ? 'Marquer non vu' : 'Marquer vu'}</button>` : ''}</div>
         </div>`).join('')}</div>`).join('')}
     </section>`;
   }
 
+  // Reprise : « Reprendre à 23 min », « Reprendre S1E3 à 12 min » ou « Épisode suivant S1E4 ».
+  const su = d.suite;
+  const ouEnEtait = (sec) => sec >= 3600 ? `${Math.floor(sec / 3600)} h ${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')}` : `${Math.max(1, Math.floor(sec / 60))} min`;
+  const suiteBtn = su?.entryId ? `<button class="btn primary" data-play="${su.entryId}" ${su.season != null ? `data-season="${su.season}" data-episode="${su.episode}" data-title="${esc(`${d.title} – S${su.season}E${su.episode}`)}"` : ''}>${
+    su.suivant ? `Épisode suivant S${su.season}E${su.episode}` : `Reprendre${su.season != null ? ` S${su.season}E${su.episode}` : ''}${su.positionSec >= 30 ? ` à ${ouEnEtait(su.positionSec)}` : ''}`}</button>` : '';
   view.innerHTML = `<article class="detail ${d.kind}">
     <div>${poster}</div>
     <div>
@@ -336,10 +344,12 @@ async function renderItem(key) {
       ${d.categories?.length ? `<div class="facts">${d.categories.map((c) => `<a href="#/cat/${d.kind}/${encodeURIComponent(c)}">${esc(c)}</a>`).join(' ')}</div>` : ''}
       ${d.overview ? `<p class="overview">${esc(d.overview)}</p>` : d.kind !== 'live' ? '<p class="muted">Pas de résumé pour ce titre.</p>' : ''}
       <div class="actions">
-        ${d.best ? `<button class="btn primary" data-play="${d.best.id}">Lire</button>` : ''}
+        ${suiteBtn}
+        ${d.best && !(d.suite && d.kind === 'movie') ? `<button class="btn ${d.suite ? '' : 'primary'}" data-play="${d.best.id}">Lire</button>` : ''}
         <button class="btn fav-btn ${d.favori ? 'on' : ''}" id="fav-btn" aria-pressed="${d.favori ? 'true' : 'false'}">${d.favori ? '★ Favori' : '☆ Ajouter aux favoris'}</button>
         ${d.kind !== 'live' ? '<button class="btn" id="fix-meta">Corriger la fiche</button>' : ''}
         ${d.manualStream ? '<button class="btn" id="auto-stream">Revenir au choix automatique</button>' : ''}
+        ${d.suite ? '<button class="btn" id="suite-oublier">Retirer de « Continuer à regarder »</button>' : ''}
       </div>
       ${d.kind === 'live' ? '<section class="guide" id="guide-fiche"><p class="muted small">Programmes…</p></section>' : ''}
       ${d.kind !== 'series' ? `<section class="streams"><h2>Flux disponibles (${d.streams.length})</h2><table>${streamRows(d.streams, d.best?.id, '')}</table></section>` : ''}
@@ -348,7 +358,12 @@ async function renderItem(key) {
 
   const gf = view.querySelector('#guide-fiche');
   if (gf) guideFiche(gf, d.key);
-  view.querySelectorAll('[data-play]').forEach((b) => b.addEventListener('click', () => play(b.dataset.play, b.dataset.title || d.title, d.kind === 'live' ? { zap: zapperFor(d.key) } : {})));
+  view.querySelectorAll('[data-play]').forEach((b) => b.addEventListener('click', () => play(b.dataset.play, b.dataset.title || d.title, d.kind === 'live' ? { zap: zapperFor(d.key) }
+    : { media: { key: d.key, kind: d.kind, title: d.title, season: b.dataset.season ? Number(b.dataset.season) : undefined, episode: b.dataset.episode ? Number(b.dataset.episode) : undefined } })));
+  view.querySelector('#suite-oublier')?.addEventListener('click', async () => {
+    try { await api(`/api/progress?key=${encodeURIComponent(d.key)}`, { method: 'DELETE' }); toast('Retiré de « Continuer à regarder »'); render(); }
+    catch (err) { toast(err.message, true); }
+  });
   view.querySelectorAll('[data-choose]').forEach((b) => b.addEventListener('click', async () => {
     await api('/api/item/stream', { method: 'POST', body: { key: d.key, entryId: Number(b.dataset.choose), season: b.dataset.season ? Number(b.dataset.season) : undefined, episode: b.dataset.episode ? Number(b.dataset.episode) : undefined } });
     toast('Flux choisi par défaut');
@@ -379,6 +394,9 @@ async function renderItem(key) {
     } catch (err) { toast(err.message, true); }
   });
 }
+
+// Lecteur fermé sur une fiche : « Reprendre » et l'avancement des épisodes sont remis à jour.
+window.addEventListener('player-closed', () => { if (location.hash.startsWith('#/item/')) render(); });
 
 function fixMetaDialog(d) {
   const type = d.kind === 'series' ? 'tv' : 'movie';
@@ -679,6 +697,7 @@ async function renderSettings() {
     <section class="panel" id="tv-place"><h2>TV en direct</h2><p class="muted small">Continent et pays des chaînes. L'onglet TV en direct ne propose plus ensuite que la rubrique et la qualité.</p><div class="steps"></div></section>
     <section class="panel" id="mag-panel"></section>
     <section class="panel" id="adultes-panel"></section>
+    <section class="panel" id="sauvegarde-panel"></section>
     <form id="f" class="panel">
       <h2>Fiches TMDB</h2>
       <div class="field"><label for="tmdb">Clé API TMDB (gratuite, sur themoviedb.org → Paramètres → API)</label>
@@ -689,6 +708,13 @@ async function renderSettings() {
       <label class="check"><input type="checkbox" id="after" ${s.testAfterRefresh ? 'checked' : ''}> Tester les flux d'une source après chaque rafraîchissement manuel</label>
       <h2>Lecture</h2>
       <label class="check"><input type="checkbox" id="proxy" ${s.useProxy ? 'checked' : ''}> Faire passer les flux publics par le serveur Vidéoflix (évite les blocages du navigateur)</label>
+      <h2>Mise à jour automatique du NAS</h2>
+      <p class="muted small">GitHub prépare chaque nouvelle version de Vidéoflix ; le NAS la récupère tout seul (tâche « videoflix-update » planifiée
+        toutes les 15 minutes dans DSM). Il lui faut une clé GitHub en lecture seule : github.com → Settings → Developer settings →
+        Personal access tokens (classic) → Generate new token, case <strong>read:packages</strong> seule, sans expiration.</p>
+      <div class="field"><label for="ghcr">Clé GitHub ${s.majAuto?.cle ? '(enregistrée)' : '(pas encore saisie)'}</label>
+        <input id="ghcr" value="${s.majAuto?.cle ? '••••••••' : ''}" placeholder="ghp_…" autocomplete="off"></div>
+      ${s.majAuto?.journal?.length ? `<p class="muted small">${s.majAuto.journal.map(esc).join('<br>')}</p>` : ''}
       <div class="actions"><button class="btn primary">Enregistrer</button></div>
     </form>
     <p class="muted small">Vidéoflix version ${esc(s.version)}. Fiches des films et séries : TMDB (This product uses the TMDB API but is not endorsed or certified by TMDB).</p>`;
@@ -697,14 +723,57 @@ async function renderSettings() {
   renderTvPlace($('tv-place'), s);
   renderMagPanel($('mag-panel'));
   renderAdultesPanel($('adultes-panel'));
+  renderSauvegarde($('sauvegarde-panel'));
   $('f').onsubmit = async (e) => {
     e.preventDefault();
     try {
-      await api('/api/settings', { method: 'PUT', body: { tmdbKey: $('tmdb').value, autoRefreshHours: Number($('refresh').value), autoTestHours: Number($('test').value), testAfterRefresh: $('after').checked, useProxy: $('proxy').checked } });
+      await api('/api/settings', { method: 'PUT', body: { tmdbKey: $('tmdb').value, autoRefreshHours: Number($('refresh').value), autoTestHours: Number($('test').value), testAfterRefresh: $('after').checked, useProxy: $('proxy').checked, cleGithub: $('ghcr').value } });
       toast('Paramètres enregistrés');
       render();
     } catch (err) { toast(err.message, true); }
   };
+}
+
+// ---------------------------------------------------------------------------
+// Sauvegarde : un fichier par jour sur le NAS (réglages, sources, favoris, positions de lecture)
+// ---------------------------------------------------------------------------
+async function renderSauvegarde(el) {
+  let e;
+  try { e = await api('/api/sauvegarde'); } catch (err) { el.innerHTML = `<h2>Sauvegarde</h2><p class="muted">${esc(err.message)}</p>`; return; }
+  const jour = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('fr-FR', { dateStyle: 'medium' });
+  el.innerHTML = `<h2>Sauvegarde</h2>
+    <p class="muted small">Chaque jour, Vidéoflix sauvegarde ses réglages, les sources, les favoris, les flux choisis et les positions de lecture
+      dans le dossier <strong>docker\\videoflix\\sauvegardes</strong> du NAS (${e.nombre} fichier${e.nombre > 1 ? 's' : ''}, les 14 derniers jours gardés).
+      Les listes de chaînes et de films se rechargent depuis les sources.</p>
+    <p>${e.derniere ? `Dernière sauvegarde : <strong>${esc(jour(e.derniere))}</strong>` : 'Aucune sauvegarde pour l\'instant.'}</p>
+    <div class="actions">
+      <button type="button" class="btn" id="sv-now">Sauvegarder maintenant</button>
+      ${e.fichiers.length ? `<select id="sv-file" aria-label="Sauvegarde à restaurer">${e.fichiers.map((f) => `<option value="${esc(f)}">${esc(jour(f.slice(10, 20)))}</option>`).join('')}</select>
+        <button type="button" class="btn" id="sv-restore">Restaurer</button>
+        <a class="btn" id="sv-dl" href="/api/sauvegarde/fichier/${encodeURIComponent(e.fichiers[0])}">Télécharger</a>` : ''}
+    </div>`;
+  const $ = (id) => el.querySelector(`#${id}`);
+  $('sv-now').onclick = async () => {
+    try { await api('/api/sauvegarde', { method: 'POST' }); toast('Sauvegarde faite'); renderSauvegarde(el); } catch (err) { toast(err.message, true); }
+  };
+  $('sv-file')?.addEventListener('change', () => { $('sv-dl').href = `/api/sauvegarde/fichier/${encodeURIComponent($('sv-file').value)}`; });
+  $('sv-restore')?.addEventListener('click', async () => {
+    const nom = $('sv-file').value;
+    // Fenêtre de l'appli (pas de confirm() : la fenêtre native ne s'affiche pas dans l'appli Android).
+    dialog.innerHTML = `<h2>Restaurer la sauvegarde ?</h2>
+      <p>Sauvegarde du <strong>${esc(jour(nom.slice(10, 20)))}</strong> : réglages, favoris, flux choisis et positions de lecture seront remplacés.</p>
+      <div class="actions"><button type="button" class="btn primary" id="sv-ok">Restaurer</button><button type="button" class="btn" id="sv-cancel">Annuler</button></div>`;
+    dialog.showModal();
+    dialog.querySelector('#sv-cancel').onclick = () => dialog.close();
+    dialog.querySelector('#sv-ok').onclick = async () => {
+      try {
+        const r = await api(`/api/sauvegarde/restaurer?nom=${encodeURIComponent(nom)}`, { method: 'POST' });
+        dialog.close();
+        toast(`Sauvegarde restaurée${r.sourcesAjoutees ? ` (${r.sourcesAjoutees} source${r.sourcesAjoutees > 1 ? 's' : ''} recréée${r.sourcesAjoutees > 1 ? 's' : ''}, rechargement en cours)` : ''}`);
+        render();
+      } catch (err) { toast(err.message, true); }
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------

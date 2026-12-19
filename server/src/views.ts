@@ -8,6 +8,7 @@ import { tmdbOverrideGet, getSetting, setSetting } from './db.ts';
 import { adultesVisibles } from './adultes.ts';
 import { getCatalog } from './services.ts';
 import { log } from './log.ts';
+import { CONTINUER, enCours, versionSuite } from './suite.ts';
 
 export interface Card {
   key: string;
@@ -26,6 +27,7 @@ export interface Card {
   continents?: string[];
   isNew?: boolean;
   fav?: boolean;                   // dans les favoris (catégorie « Favoris »)
+  vu?: number;                     // en cours : pourcentage regardé (catégorie « Continuer à regarder »)
   tmdbId?: number;                 // films / séries : regroupement des versions (langues, qualités)
   aka?: string[];                  // autres titres regroupés sous cette carte (recherche)
 }
@@ -209,18 +211,26 @@ export function setFavori(key: string, on: boolean): boolean {
   favVersion++;
   return on;
 }
-const favView = new Map<Kind, { base: Card[]; version: number; adultes: boolean; out: Card[] }>();
+const favView = new Map<Kind, { base: Card[]; version: number; suite: number; adultes: boolean; out: Card[] }>();
 function withFavs(kind: Kind, base: Card[]): Card[] {
   const adultes = adultesVisibles();
   const v = favView.get(kind);
-  if (v && v.base === base && v.version === favVersion && v.adultes === adultes) return v.out;
+  const suite = versionSuite();
+  if (v && v.base === base && v.version === favVersion && v.suite === suite && v.adultes === adultes) return v.out;
   const favs = favKeys();
   // Un favori enregistré sur une version regroupée depuis compte pour la carte qui la représente.
   const reps = new Set([...favs].map(groupRep));
   // Contenu adultes masqué (Paramètres, code à 4 chiffres) : absent des onglets, des catégories et de la recherche.
   const visibles = adultes ? base : base.filter((c) => !c.categories.includes('Adultes'));
-  const out = reps.size ? visibles.map((c) => (reps.has(c.key) ? { ...c, fav: true, categories: [FAVORIS, ...c.categories] } : c)) : visibles;
-  favView.set(kind, { base, version: favVersion, adultes, out });
+  // Films et séries commencés : catégorie « Continuer à regarder », en tête.
+  const encours = enCours(kind);
+  const out = reps.size || encours.ordre.length ? visibles.map((c) => {
+    const fav = reps.has(c.key), suite = encours.rang.has(c.key);
+    if (!fav && !suite) return c;
+    return { ...c, ...(fav ? { fav: true } : {}), ...(suite ? { vu: encours.pct.get(c.key) } : {}),
+      categories: [...(suite ? [CONTINUER] : []), ...(fav ? [FAVORIS] : []), ...c.categories] };
+  }) : visibles;
+  favView.set(kind, { base, version: favVersion, suite, adultes, out });
   return out;
 }
 
@@ -289,8 +299,9 @@ export function alpha(names: string[]): string[] {
 }
 function orderCategories(names: string[], _kind: Kind): string[] {
   const set = new Set(names);
+  const suite = set.delete(CONTINUER);
   const fav = set.delete(FAVORIS);
-  return [...(fav ? [FAVORIS] : []), ...alpha([...set])];
+  return [...(suite ? [CONTINUER] : []), ...(fav ? [FAVORIS] : []), ...alpha([...set])];
 }
 
 /** Page d'un onglet : rangées par catégorie (les vides sont masquées) + filtres disponibles. */
@@ -318,7 +329,8 @@ function buildTab(kind: Kind, all: Card[], f: Filters, rowLimit: number) {
   // Rubriques et qualités proposées : celles du pays ou continent choisi.
   const inGeo = all.filter((c) => matches(c, { continent: f.continent, country: f.country }));
   const rows = orderCategories([...catNames], kind).map((cat) => {
-    const inCat = sortCards(filtered.filter((c) => c.categories.includes(cat)), f.sort ?? (kind === 'live' ? 'title' : 'rating'));
+    const inCat = cat === CONTINUER ? parRecence(kind, filtered.filter((c) => c.categories.includes(cat)))
+      : sortCards(filtered.filter((c) => c.categories.includes(cat)), f.sort ?? (kind === 'live' ? 'title' : 'rating'));
     return { category: cat, total: inCat.length, items: inCat.slice(0, rowLimit) };
   }).filter((r) => r.total > 0);
   return {
@@ -331,6 +343,8 @@ function buildTab(kind: Kind, all: Card[], f: Filters, rowLimit: number) {
       genres: kind === 'live' ? [] : alpha([...new Set(all.flatMap((c) => c.genres))]),
     },
     geo: kind === 'live' ? geoFacets(all, f0) : undefined,
+    // Films et séries : bandeau « Continuer à regarder » au-dessus des listes, quels que soient les choix.
+    continuer: kind === 'live' ? [] : parRecence(kind, all.filter((c) => c.categories[0] === CONTINUER)).slice(0, 20),
     steps: choiceSteps(kind, all, f0),
   };
 }
@@ -380,7 +394,13 @@ function countryContinent(c: Card, country: string): string | undefined {
 
 export function categoryView(kind: Kind, category: string, f: Filters, sort: SortKey) {
   const cards = cardsOf(kind).filter((c) => c.categories.includes(category) && matches(c, f));
-  return { kind, category, total: cards.length, items: sortCards(cards, sort) };
+  return { kind, category, total: cards.length, items: category === CONTINUER ? parRecence(kind, cards) : sortCards(cards, sort) };
+}
+
+/** « Continuer à regarder » : le dernier regardé d'abord. */
+function parRecence(kind: Kind, cards: Card[]): Card[] {
+  const rang = enCours(kind).rang;
+  return cards.slice().sort((a, b) => (rang.get(a.key) ?? 1e9) - (rang.get(b.key) ?? 1e9));
 }
 
 /** Recherche par titre ou nom de chaîne dans toutes les sources ajoutées. */

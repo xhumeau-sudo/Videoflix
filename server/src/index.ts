@@ -17,6 +17,8 @@ import { tabView, categoryView, searchView, invalidateCards, refreshFicheCards, 
 import { itemDetail } from './detail.ts';
 import { arreterCast, demarrerDirect, dureeFilm, servirHls } from './cast.ts';
 import { guide } from './epg.ts';
+import * as sauvegarde from './sauvegarde.ts';
+import { enregistrer, episodeSuivant, oublier, reprise, catalogueChange } from './suite.ts';
 import { search as tmdbSearch, setEnrichmentListener, enrichmentPending, tmdbEnabled } from './tmdb.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -26,9 +28,10 @@ const PORT = Number(process.env.PORT ?? 8100); // Jellyfin utilise 8096
 
 db.openDb(join(DATA, 'videoflix.db'));
 mkdirSync(join(DATA, 'uploads'), { recursive: true });
+sauvegarde.dossierSauvegarde(resolve(process.env.VIDEOFLIX_BACKUP_DIR ?? join(DATA, 'sauvegardes')));
 svc.registerSourceSecrets();
 setEnrichmentListener(() => refreshFicheCards());
-svc.setOnCatalogRebuilt(() => warmCards());
+svc.setOnCatalogRebuilt(() => { catalogueChange(); warmCards(); });
 
 // ---------------------------------------------------------------------------
 // Petit routeur
@@ -150,18 +153,20 @@ route('PATCH', '/api/sources/:id', async ({ params, body }) => {
   }
   db.updateSource(id, patch);
   svc.registerSourceSecrets();
-  svc.invalidateCatalog();
+  svc.invalidateCatalog({ background: true });   // préparé dans un fil à part : le serveur ne se fige pas
+  await svc.catalogReady();
   return publicSource(db.getSource(id)!);
 });
 
-route('DELETE', '/api/sources/:id', ({ params }) => {
+route('DELETE', '/api/sources/:id', async ({ params }) => {
   const id = Number(params[0]);
   const src = db.getSource(id);
   if (!src) throw new HttpError(404, 'Source introuvable');
   if (src.type === 'm3u-file' && src.config.path && existsSync(src.config.path)) unlinkSync(src.config.path);
   db.deleteSource(id);
   svc.forgetSource(id);
-  svc.invalidateCatalog();
+  svc.invalidateCatalog({ background: true });   // préparé dans un fil à part : le serveur ne se fige pas
+  await svc.catalogReady();
   return { ok: true };
 });
 
@@ -282,7 +287,8 @@ route('POST', '/api/item/stream', async ({ body }) => {
     if (!e) throw new HttpError(404, 'Flux introuvable');
     db.setStreamChoice(choiceKey, { sourceId: e.sourceId, url: e.url });
   }
-  svc.invalidateCatalog();
+  svc.invalidateCatalog({ background: true });   // préparé dans un fil à part : le serveur ne se fige pas
+  await svc.catalogReady();
   return { ok: true };
 });
 
@@ -337,6 +343,9 @@ route('GET', '/api/play/:entryId', async ({ params, query }) => {
   // ?aac=1&t=… : le lecteur n'entend pas de son (AC3, E-AC3, DTS…) : on relance avec le son converti en AAC.
   const wantAac = query.get('aac') === '1';
   const startSec = Math.max(0, Number(query.get('t')) || 0);
+  // Reprise (toutes sources sauf Jellyfin, qui garde la sienne) : titre et épisode envoyés par le lecteur.
+  const key = query.get('key');
+  const resumeAt = () => (key && !wantAac ? reprise(key, query.get('s') ? Number(query.get('s')) : null, query.get('e') ? Number(query.get('e')) : null) : 0);
   const e = svc.entryById(Number(params[0]));
   if (!e) throw new HttpError(404, 'Flux introuvable');
   const src = db.getSource(e.sourceId);
@@ -368,7 +377,8 @@ route('GET', '/api/play/:entryId', async ({ params, query }) => {
       const type = streamType(link) === 'hls' ? 'hls' : streamType(link) === 'file' ? 'file' : 'ts';
       if (type === 'file' && wantAac && hasFfmpeg()) return { ...filmAac(link, `mag:${src.id}`, startSec, e.name, src.name), mag: true };
       const aac = type === 'ts' && audioToAac();
-      return { url: aac ? remuxUrl(link, `mag:${src.id}`) : proxyUrl(link, `mag:${src.id}`), type, audioAac: aac, title: e.name, origin: link, source: src.name, mag: true };
+      return { url: aac ? remuxUrl(link, `mag:${src.id}`) : proxyUrl(link, `mag:${src.id}`), type, audioAac: aac, title: e.name, origin: link, source: src.name, mag: true,
+        resumeSec: type === 'file' ? resumeAt() : 0 };
     } catch (err) {
       if (err instanceof MacRefusedError || err instanceof MagStoppedError) throw new HttpError(403, err.message);
       throw new HttpError(502, `Lecture impossible : ${(err as Error).message}`);
@@ -378,7 +388,8 @@ route('GET', '/api/play/:entryId', async ({ params, query }) => {
   const type = streamType(e.url);
   if ((type === 'file' || type === 'auto') && wantAac && hasFfmpeg()) return filmAac(e.url, undefined, startSec, e.name, src.name);
   const aac = type === 'ts' && audioToAac();
-  return { url: aac ? remuxUrl(e.url) : useProxy ? proxyUrl(e.url) : e.url, type, audioAac: aac, title: e.name, origin: e.url, source: src.name };
+  return { url: aac ? remuxUrl(e.url) : useProxy ? proxyUrl(e.url) : e.url, type, audioAac: aac, title: e.name, origin: e.url, source: src.name,
+    resumeSec: type === 'file' || type === 'auto' ? resumeAt() : 0 };
 });
 
 /**
@@ -442,6 +453,51 @@ function filmAac(link: string, headerSet: string | undefined, startSec: number, 
 // Son des directs MPEG-TS converti en AAC (lisible partout) quand ffmpeg est présent.
 function audioToAac(): boolean { return db.getSetting('audioToAac', true) && hasFfmpeg(); }
 
+// Reprise de lecture, toutes sources : position du film ou de l'épisode (rangée « Continuer à regarder »).
+route('POST', '/api/progress', async ({ body }) => {
+  const b = await body();
+  if (!b.key) throw new HttpError(400, 'Titre manquant');
+  return enregistrer({ key: String(b.key), entryId: b.entryId != null ? Number(b.entryId) : undefined, season: b.season, episode: b.episode,
+    positionSec: Number(b.positionSec) || 0, durationSec: Number(b.durationSec) || null });
+});
+route('DELETE', '/api/progress', ({ query }) => { oublier(itemOr404(query.get('key')).key); return { ok: true }; });
+// Épisode suivant (lecture enchaînée à la fin d'un épisode).
+route('GET', '/api/next', ({ query }) => {
+  const item = itemOr404(query.get('key'));
+  return { next: episodeSuivant(item.key, Number(query.get('s')) || 0, Number(query.get('e')) || 0) };
+});
+
+// Sauvegarde (Paramètres) : état, sauvegarde immédiate, téléchargement et restauration.
+route('GET', '/api/sauvegarde', () => ({ ...sauvegarde.etat(), fichiers: sauvegarde.liste() }));
+route('POST', '/api/sauvegarde', () => {
+  if (!sauvegarde.sauvegarder()) throw new HttpError(500, 'Sauvegarde impossible : voir le journal');
+  return { ...sauvegarde.etat(), fichiers: sauvegarde.liste() };
+});
+route('GET', '/api/sauvegarde/fichier/:nom', ({ params, res }) => {
+  const s = sauvegarde.lireFichier(params[0]);
+  if (!s) throw new HttpError(404, 'Sauvegarde introuvable');
+  res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="${params[0]}"` });
+  res.end(JSON.stringify(s, null, 1));
+  return undefined;
+});
+// Restauration : une sauvegarde du dossier (?nom=) ou un fichier envoyé tel quel.
+route('POST', '/api/sauvegarde/restaurer', async ({ req, query }) => {
+  const nom = query.get('nom');
+  let data;
+  try { data = nom ? sauvegarde.lireFichier(nom) : JSON.parse((await readBody(req, 20 * 1024 * 1024)).toString('utf8')); }
+  catch { throw new HttpError(400, 'Fichier de sauvegarde illisible'); }
+  if (!data) throw new HttpError(404, 'Sauvegarde introuvable');
+  let r;
+  try { r = sauvegarde.restaurer(data); } catch (err) { throw new HttpError(400, (err as Error).message); }
+  svc.registerSourceSecrets();
+  invalidateCards();
+  catalogueChange();
+  svc.invalidateCatalog({ background: true });
+  await svc.catalogReady();
+  for (const id of r.sourcesAjoutees) void svc.refreshSource(id).catch(() => {});
+  return { ok: true, sourcesAjoutees: r.sourcesAjoutees.length };
+});
+
 // Reprise et épisodes vus, synchronisés avec Jellyfin.
 route('POST', '/api/jellyfin/progress', async ({ body }) => {
   const b = await body();
@@ -460,7 +516,7 @@ route('POST', '/api/jellyfin/progress', async ({ body }) => {
     await savePosition(cfg, userId, e.extra.jellyfinId, pos * 1e7);
   }
   db.updateEntryExtra(e.id, { userData: { ...(e.extra.userData ?? {}), Played: finished || !!e.extra.userData?.Played, PlaybackPositionTicks: finished ? 0 : pos * 1e7, PlayedPercentage: dur ? Math.round((pos / dur) * 100) : undefined } });
-  svc.invalidateCatalog();
+  // Vu / position : lus en base par la fiche, le catalogue n'a pas à être reconstruit (avant : catalogue entier refait toutes les 15 s pendant la lecture).
   return { ok: true, played: finished };
 });
 
@@ -471,7 +527,7 @@ route('POST', '/api/jellyfin/played', async ({ body }) => {
   const cfg = db.getSource(e.sourceId)!.config as JellyfinConfig;
   await setPlayed(cfg, cfg.userId ?? await resolveUserId(cfg), e.extra.jellyfinId, !!b.played);
   db.updateEntryExtra(e.id, { userData: { ...(e.extra.userData ?? {}), Played: !!b.played } });
-  svc.invalidateCatalog();
+  // Vu / position : lus en base par la fiche, le catalogue n'a pas à être reconstruit (avant : catalogue entier refait toutes les 15 s pendant la lecture).
   return { ok: true };
 });
 
@@ -502,6 +558,15 @@ const VERSION = (() => { try { return JSON.parse(readFileSync(join(ROOT, 'packag
 // Diagnostic du portail MAG : dernière réponse de create_link refusée (MAC, portail et liens masqués).
 route('GET', '/api/diag/mag', () => (lastLinkFailure ? JSON.parse(mask(JSON.stringify(lastLinkFailure)).replace(/https?:\/\/[^"\s]+/g, (u) => u.replace(/\/\/[^/]+/, '//[hôte]'))) : { message: 'aucun échec enregistré' }));
 
+// Mise à jour automatique du NAS : clé GitHub (lecture des images) rangée dans un fichier que lit update.sh.
+const MAJ = resolve(process.env.VIDEOFLIX_MAJ_DIR ?? join(DATA, 'maj'));
+const JETON = join(MAJ, 'ghcr-token');
+function etatMaj() {
+  let journal: string[] = [];
+  try { journal = readFileSync(join(MAJ, 'maj.log'), 'utf8').trim().split('\n').filter(Boolean).slice(-3); } catch { /* pas encore de journal */ }
+  return { cle: existsSync(JETON) && statSync(JETON).size > 0, journal };
+}
+
 function publicSettings() {
   const k = String(db.getSetting('tmdbKey', '') || '');
   return {
@@ -514,6 +579,7 @@ function publicSettings() {
     useProxy: db.getSetting('useProxy', true),
     tvContinent: String(db.getSetting('tvContinent', '') || ''),
     tvCountry: String(db.getSetting('tvCountry', '') || ''),
+    majAuto: etatMaj(),
   };
 }
 route('GET', '/api/settings', publicSettings);
@@ -544,6 +610,12 @@ route('PUT', '/api/settings', async ({ body }) => {
   // TV en direct : continent et pays choisis une fois pour toutes dans Paramètres ('' = choisir dans l'onglet).
   if (typeof b.tvContinent === 'string') db.setSetting('tvContinent', b.tvContinent.trim().slice(0, 80));
   if (typeof b.tvCountry === 'string') db.setSetting('tvCountry', b.tvCountry.trim().slice(0, 80));
+  if (typeof b.cleGithub === 'string' && b.cleGithub.trim() && !b.cleGithub.startsWith('••••')) {
+    const cle = b.cleGithub.trim();
+    if (!/^(ghp_|github_pat_)[A-Za-z0-9_]{20,}$/.test(cle)) throw new HttpError(400, 'Clé GitHub non reconnue (elle commence par ghp_)');
+    try { mkdirSync(MAJ, { recursive: true }); writeFileSync(JETON, cle + '\n', { mode: 0o600 }); }
+    catch (err) { throw new HttpError(500, `Clé non enregistrée : ${(err as Error).message}`); }
+  }
   return publicSettings();
 });
 
@@ -638,6 +710,8 @@ export const server = createServer(async (req, res) => {
 function hoursSince(iso: string | null): number { return iso ? (Date.now() - Date.parse(iso)) / 3.6e6 : Infinity; }
 
 async function scheduler(): Promise<void> {
+  // Sauvegarde du jour (réglages, sources, favoris, positions de lecture), avant les rafraîchissements qui peuvent durer.
+  if (sauvegarde.etat().derniere !== new Date().toISOString().slice(0, 10)) sauvegarde.sauvegarder();
   const refreshH = Number(db.getSetting('autoRefreshHours', 12));
   if (refreshH > 0) {
     for (const s of db.listSources().filter((x) => x.enabled)) {

@@ -3,6 +3,7 @@ package fr.videoflix.app;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.PictureInPictureParams;
+import android.app.UiModeManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -100,7 +101,8 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        s.setUserAgentString(s.getUserAgentString() + " VideoflixAndroid/" + versionAppli());
+        // Sur une TV (Android TV, ex. Sony Bravia) la page se pilote à la télécommande (déplacement aux flèches, focus visible).
+        s.setUserAgentString(s.getUserAgentString() + " VideoflixAndroid/" + versionAppli() + (estTv() ? " VideoflixTV" : ""));
         cast = new Cast(this, new Cast.Page() {
             @Override public void envoyer(org.json.JSONObject m) {
                 runOnUiThread(() -> web.evaluateJavascript("window.vfxCast&&window.vfxCast(" + m + ")", null));
@@ -131,6 +133,12 @@ public class MainActivity extends Activity {
         } else {
             trouverServeur(null);
         }
+    }
+
+    /** L'appli tourne sur une TV (accueil Android TV) et non sur un téléphone. */
+    private boolean estTv() {
+        UiModeManager ui = (UiModeManager) getSystemService(UI_MODE_SERVICE);
+        return ui != null && ui.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION;
     }
 
     @Override
@@ -479,7 +487,7 @@ public class MainActivity extends Activity {
 
         // Cast vers la TV
         @JavascriptInterface
-        public boolean castDispo() { return cast != null && cast.dispo(); }
+        public boolean castDispo() { return !estTv() && cast != null && cast.dispo(); }
 
         @JavascriptInterface
         public String castEtat() { return cast != null ? cast.etatTexte : "{}"; }

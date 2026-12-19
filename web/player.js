@@ -6,10 +6,15 @@ const video = () => document.getElementById('video');
 // Mémoire tampon des directs : la lecture démarre quand 10 s d'avance sont chargées.
 const BUFFER_SEC = 10;
 let zapper = null, playSeq = 0;
+// Film ou épisode en cours : { key, kind, title, season, episode } (reprise de lecture, épisode suivant). null pour un direct.
+let media = null;
+let nextTimer = null;
 let hls = null, ts = null, progressTimer = null, imageTimer = null, bufferTimer = null, silenceTimer = null, magTimer = null, current = null;
 
 function cleanup() {
   castCourant = null;
+  clearInterval(nextTimer);
+  document.getElementById('player-next').hidden = true;
   clearInterval(castMag);
   el().classList.remove('casting');
   document.getElementById('player-cast-panel').hidden = true;
@@ -150,11 +155,13 @@ async function detectType(url) {
 /**
  * Lance la lecture d'un flux (id d'entrée).
  * options.zap(sens) : chaîne suivante (+1) ou précédente (−1) pendant un direct ; rend { entryId, title } ou null.
+ * options.media : { key, kind, title, season, episode } d'un film ou d'un épisode (reprise là où on s'était arrêté).
  */
 export async function play(entryId, title, options = {}) {
   const seq = ++playSeq;
   cleanup();
   zapper = options.zap || null;
+  media = options.media && options.media.kind !== 'live' ? options.media : null;
   for (const id of ['zap-prev', 'zap-next']) document.getElementById(id).hidden = !zapper;
   showError('');
   document.getElementById('player-restart').hidden = true;
@@ -166,7 +173,8 @@ export async function play(entryId, title, options = {}) {
   if (castTv) { await castEntry(entryId, title, 0, seq); return; }
   let info;
   try {
-    info = await api(`/api/play/${entryId}`, { background: true });
+    const q = media ? `?key=${encodeURIComponent(media.key)}${media.season != null ? `&s=${media.season}&e=${media.episode}` : ''}` : '';
+    info = await api(`/api/play/${entryId}${q}`, { background: true });
   } catch (err) {
     if (seq === playSeq) showError(err.message);
     return;
@@ -210,8 +218,13 @@ export async function play(entryId, title, options = {}) {
       showRestart(info);
       toast(`Reprise à ${fmtTime(info.resumeSec)} (synchronisée avec Jellyfin)`);
     }
-    progressTimer = setInterval(() => report(), 15000);
+  } else if (info.resumeSec > 30 && type === 'file') {
+    // Reprise là où on s'était arrêté (portail MAG, listes M3U…).
+    v.addEventListener('loadedmetadata', () => { v.currentTime = info.resumeSec; }, { once: true });
+    showRestart(info);
+    toast(`Reprise à ${fmtTime(info.resumeSec)}`);
   }
+  if (info.jellyfin || media) progressTimer = setInterval(() => report(), 15000);
   // Portail MAG : signal « en lecture » chaque minute, jamais en pause (l'émulateur s'arrête après 30 min sans activité).
   if (info.mag) {
     magTimer = setInterval(() => {
@@ -297,16 +310,23 @@ function showRestart(info) {
     btn.hidden = true;
     const v = video();
     if (info.restartUrl) { current.info.offsetSec = 0; v.src = info.restartUrl; v.play().catch(() => {}); }
+    else if (current?.info?.converted) playConverted(current.entryId, 0);
     else v.currentTime = 0;
   };
 }
 
 async function report() {
-  if (!current?.info?.jellyfin) return;
+  if (!current || castCourant) return;
   const v = video();
   const duration = current.info.durationSec || (Number.isFinite(v.duration) ? v.duration : 0);
-  if (!duration || !v.currentTime) return;
+  if (!v.currentTime) return;
   const position = (current.info.offsetSec || 0) + v.currentTime;
+  // Reprise de lecture, toutes sources (rangée « Continuer à regarder »).
+  if (media) {
+    await api('/api/progress', { method: 'POST', background: true, body: { key: media.key, entryId: Number(current.entryId), season: media.season, episode: media.episode,
+      positionSec: Math.floor(position), durationSec: duration ? Math.floor(duration) : undefined } }).catch(() => {});
+  }
+  if (!current.info.jellyfin || !duration) return;
   try {
     await api('/api/jellyfin/progress', { method: 'POST', body: { entryId: current.entryId, positionSec: Math.floor(position), durationSec: Math.floor(duration) } });
   } catch {}
@@ -344,6 +364,7 @@ export async function close() {
   playSeq++;
   cleanup();
   current = null;
+  media = null;
   zapper = null;
   el().hidden = true;
   window.dispatchEvent(new Event('player-closed'));
@@ -361,7 +382,35 @@ export function initPlayer() {
     else if (zapper && ['ChannelUp', 'PageUp', '+'].includes(e.key)) { e.preventDefault(); zap(1); }
     else if (zapper && ['ChannelDown', 'PageDown', '-'].includes(e.key)) { e.preventDefault(); zap(-1); }
   });
-  video().addEventListener('ended', () => report());
+  video().addEventListener('ended', () => { report(); proposerSuivant(); });
+  video().addEventListener('pause', () => { if (!video().ended) report(); });
+  document.getElementById('next-cancel').addEventListener('click', () => { clearInterval(nextTimer); document.getElementById('player-next').hidden = true; });
+}
+
+/**
+ * Fin d'un épisode : l'épisode suivant (saison suivante comprise) se lance après 10 s, sauf si on annule.
+ */
+async function proposerSuivant() {
+  if (!media || media.kind !== 'series' || media.season == null || castCourant) return;
+  const m = media, seq = playSeq;
+  let r;
+  try { r = await api(`/api/next?key=${encodeURIComponent(m.key)}&s=${m.season}&e=${m.episode}`, { background: true }); } catch { return; }
+  if (seq !== playSeq || el().hidden || !r.next) return;
+  const n = r.next;
+  const box = document.getElementById('player-next');
+  const titre = `${m.title} – S${n.season}E${n.episode}`;
+  const lancer = () => play(n.entryId, titre, { media: { ...m, season: n.season, episode: n.episode } });
+  let reste = 10;
+  const maj = () => { document.getElementById('next-label').textContent = `Épisode suivant : S${n.season}E${n.episode} · ${n.title} — dans ${reste} s`; };
+  maj();
+  box.hidden = false;
+  document.getElementById('next-go').onclick = lancer;
+  clearInterval(nextTimer);
+  nextTimer = setInterval(() => {
+    if (seq !== playSeq || el().hidden) { clearInterval(nextTimer); return; }
+    reste--;
+    if (reste <= 0) { clearInterval(nextTimer); lancer(); } else maj();
+  }, 1000);
 }
 
 // ---------------------------------------------------------------------------

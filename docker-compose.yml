@@ -1,5 +1,7 @@
 services:
   videoflix:
+    # Image préparée par GitHub (mise à jour automatique, voir update.sh) ; construite ici sinon.
+    image: ghcr.io/xhumeau-sudo/videoflix:latest
     build: .
     container_name: videoflix
     restart: unless-stopped
@@ -10,9 +12,15 @@ services:
       - videoflix-data:/data
       # Journal lisible depuis le partage du NAS (docker\videoflix\logs).
       - ./logs:/logs
+      # Sauvegarde quotidienne (réglages, sources, favoris, positions de lecture) : docker\videoflix\sauvegardes.
+      - ./sauvegardes:/sauvegardes
+      # Clé GitHub des mises à jour automatiques (écrite depuis Paramètres, lue par update.sh).
+      - ./maj:/maj
     environment:
       - TZ=Europe/Paris
       - VIDEOFLIX_LOGFILE=/logs/videoflix.log
+      - VIDEOFLIX_BACKUP_DIR=/sauvegardes
+      - VIDEOFLIX_MAJ_DIR=/maj
 
 volumes:
   videoflix-data:

@@ -52,6 +52,18 @@ export function openDb(file: string): DatabaseSync {
     CREATE TABLE IF NOT EXISTS tmdb_cache (key TEXT PRIMARY KEY, data TEXT NOT NULL, fetched_at TEXT NOT NULL DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS tmdb_override (item_key TEXT PRIMARY KEY, tmdb_id INTEGER NOT NULL, media_type TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS stream_choice (item_key TEXT PRIMARY KEY, source_id INTEGER NOT NULL, url TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS progress (
+      pkey TEXT PRIMARY KEY,              -- titre (film) ou titre#SxE (épisode)
+      item_key TEXT NOT NULL,             -- titre (représentant d'un titre regroupé)
+      kind TEXT NOT NULL,
+      entry_id INTEGER,
+      season INTEGER,
+      episode INTEGER,
+      position_sec REAL NOT NULL,
+      duration_sec REAL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS progress_item ON progress(item_key, updated_at);
   `);
   // Migration : date d'arrivée d'un flux (rangée « Nouveautés »). NULL = chargé avec la source.
   const cols = (prep('PRAGMA table_info(entries)').all() as any[]).map((c) => c.name);
@@ -242,4 +254,43 @@ export function updateEntryExtra(id: number, patch: Record<string, any>): void {
   const e = getEntry(id);
   if (!e) return;
   prep('UPDATE entries SET extra = ? WHERE id = ?').run(JSON.stringify({ ...(e.extra ?? {}), ...patch }), id);
+}
+
+// ---------------------------------------------------------------------------
+// Reprise de lecture (toutes sources) : position par film et par épisode
+// ---------------------------------------------------------------------------
+export interface Progress {
+  itemKey: string; kind: Kind; entryId: number | null; season: number | null; episode: number | null;
+  positionSec: number; durationSec: number | null; updatedAt: string;
+}
+/** Vu en entier : plus de 90 % du film ou de l'épisode. */
+export function progressFinished(p: Pick<Progress, 'positionSec' | 'durationSec'>): boolean {
+  return !!p.durationSec && p.positionSec / p.durationSec >= 0.9;
+}
+const rowToProgress = (r: any): Progress => ({ itemKey: r.item_key, kind: r.kind, entryId: r.entry_id ?? null, season: r.season ?? null, episode: r.episode ?? null,
+  positionSec: r.position_sec, durationSec: r.duration_sec ?? null, updatedAt: r.updated_at });
+export function progressKey(itemKey: string, season?: number | null, episode?: number | null): string {
+  return season != null && episode != null ? `${itemKey}#${season}x${episode}` : itemKey;
+}
+export function saveProgress(p: Omit<Progress, 'updatedAt'> & { updatedAt?: string }): void {
+  prep(`INSERT INTO progress (pkey, item_key, kind, entry_id, season, episode, position_sec, duration_sec, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(pkey) DO UPDATE SET item_key = excluded.item_key, kind = excluded.kind, entry_id = excluded.entry_id, position_sec = excluded.position_sec,
+    duration_sec = COALESCE(excluded.duration_sec, progress.duration_sec), updated_at = excluded.updated_at`)
+    .run(progressKey(p.itemKey, p.season, p.episode), p.itemKey, p.kind, p.entryId, p.season, p.episode, p.positionSec, p.durationSec, p.updatedAt ?? new Date().toISOString());
+}
+export function getProgress(itemKey: string, season?: number | null, episode?: number | null): Progress | undefined {
+  const r = prep('SELECT * FROM progress WHERE pkey = ?').get(progressKey(itemKey, season, episode));
+  return r ? rowToProgress(r) : undefined;
+}
+export function progressOfItem(itemKey: string): Progress[] {
+  return (prep('SELECT * FROM progress WHERE item_key = ? ORDER BY updated_at DESC').all(itemKey) as any[]).map(rowToProgress);
+}
+/** Dernière lecture de chaque titre (le plus récent d'abord). */
+export function latestProgress(kind: Kind): Progress[] {
+  return (prep(`SELECT p.* FROM progress p JOIN (SELECT item_key, MAX(updated_at) AS u FROM progress WHERE kind = ? GROUP BY item_key) l
+    ON p.item_key = l.item_key AND p.updated_at = l.u WHERE p.kind = ? ORDER BY p.updated_at DESC`).all(kind, kind) as any[]).map(rowToProgress);
+}
+/** Titre retiré de « Continuer à regarder » : ses positions sont oubliées. */
+export function forgetProgress(itemKey: string): void {
+  prep('DELETE FROM progress WHERE item_key = ?').run(itemKey);
 }
