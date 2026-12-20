@@ -81,7 +81,6 @@ Le dossier `android/` contient une petite appli Android (Java, sans dépendance)
 - **Mode automatique** : serveur de la maison (`http://192.168.1.49:8100`) s'il répond, sinon accès à distance par Tailscale (`http://messienas.taile42fb1.ts.net:8100`). Le bouton « Serveur » de l'en-tête permet de changer de mode ou d'adresse.
 - Plein écran en paysage, écran qui reste allumé pendant la lecture, petite fenêtre (PiP) quand on quitte l'appli pendant une vidéo, bouton retour qui ferme le lecteur puis revient à la page précédente.
 - L'interface s'adapte au téléphone grâce à `web/mobile.css` (aussi dans un navigateur mobile).
-- **Cast vers la TV** (Chromecast intégré) depuis le lecteur ; si la TV n'est pas sur le réseau du NAS, le téléphone relaie la vidéo.
 - **Android TV** (ex. TV Sony) : la même appli s'installe sur la TV et apparaît sur son accueil. Tout se pilote à la
   télécommande (`web/tv.js`) : flèches pour se déplacer, OK pour ouvrir, et dans le lecteur gauche/droite = −10 s/+10 s,
   OK = pause, haut = boutons du lecteur, chaîne +/− pour zapper. Pour essayer sur un ordinateur : ajouter `?tv=1` à l'adresse.

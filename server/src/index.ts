@@ -15,7 +15,6 @@ import * as svc from './services.ts';
 import { activerEmulateur, arreterEmulateur, etatEmulateur, initEmulateur, MagStoppedError, priseReglages, setPriseReglages, emulateurActif, signalerLecture } from './emulateur.ts';
 import { tabView, categoryView, searchView, preparerCartes, rafraichirCartes, rafraichirCartesDe, refreshFicheCards, warmCards, groupRep, setFavori, estMasque, type SortKey } from './views.ts';
 import { itemDetail } from './detail.ts';
-import { arreterCast, demarrerDirect, dureeFilm, servirHls } from './cast.ts';
 import { guide } from './epg.ts';
 import * as sauvegarde from './sauvegarde.ts';
 import { enregistrer, episodeSuivant, oublier, reprise, catalogueChange } from './suite.ts';
@@ -392,59 +391,6 @@ route('GET', '/api/play/:entryId', async ({ params, query }) => {
     resumeSec: type === 'file' || type === 'auto' ? resumeAt() : 0 };
 });
 
-/**
- * Cast vers la TV (Chromecast intégré, récepteur par défaut de Google) : adresse que la TV pourra lire.
- * Direct : converti en HLS avec le son AAC (cast.ts). Film : son converti en AAC (MP4), départ à ?t= ; la TV ne
- * peut pas s'y déplacer elle-même (seekable false) : l'appli relance au point voulu. Jellyfin : flux du NAS.
- */
-route('GET', '/api/cast/:entryId', async ({ params, query }) => {
-  const startSec = Math.max(0, Math.floor(Number(query.get('t')) || 0));
-  const e = svc.entryById(Number(params[0]));
-  if (!e) throw new HttpError(404, 'Flux introuvable');
-  const src = db.getSource(e.sourceId);
-  if (!src || !src.enabled) throw new HttpError(404, 'Source désactivée');
-  if (!hasFfmpeg()) throw new HttpError(501, 'ffmpeg absent du serveur : cast impossible');
-  const base = { title: e.name, source: src.name };
-
-  if (src.type === 'jellyfin') {
-    arreterCast();
-    const cfg = src.config as JellyfinConfig;
-    const userId = cfg.userId ?? await resolveUserId(cfg);
-    const id = e.extra!.jellyfinId as string;
-    const [transcode, ud] = await Promise.all([needsTranscode(cfg, userId, id), getUserData(cfg, userId, id).catch(() => ({ positionTicks: 0, played: false }) as any)]);
-    const durationSec = ud.runTimeTicks ? Math.floor(ud.runTimeTicks / 1e7) : 0;
-    // Fichier lisible tel quel (H.264/AAC…) : la TV s'y déplace elle-même. Sinon conversion H.264/AAC par Jellyfin,
-    // au point demandé.
-    const url = proxyUrl(`${cfg.url}${streamPath(id, { transcode, startTicks: transcode ? startSec * 1e7 : 0 })}&api_key=${encodeURIComponent(cfg.apiKey)}`);
-    return { ...base, url, contentType: 'video/mp4', live: false, seekable: !transcode, offsetSec: transcode ? startSec : 0, startSec: transcode ? 0 : startSec, durationSec, jellyfin: true };
-  }
-
-  let link = e.url;
-  let headerSet: string | undefined;
-  if (src.type === 'mag') {
-    try {
-      link = await svc.magClient(src).createLink(e.extra as any);
-    } catch (err) {
-      if (err instanceof MacRefusedError || err instanceof MagStoppedError) throw new HttpError(403, err.message);
-      throw new HttpError(502, `Lecture impossible : ${(err as Error).message}`);
-    }
-    headerSet = `mag:${src.id}`;
-  }
-  const type = streamType(link);
-  const live = e.kind === 'live' || type === 'hls' || type === 'ts';
-  try {
-    if (live) return { ...base, url: await demarrerDirect(link, headerSet), contentType: 'application/x-mpegURL', live: true, mag: !!headerSet };
-  } catch (err) {
-    if (err instanceof MagStoppedError) throw new HttpError(403, err.message);
-    throw new HttpError(502, (err as Error).message);
-  }
-  arreterCast();
-  const durationSec = Number(query.get('d')) || await dureeFilm(link, headerSet);
-  return { ...base, url: filmAacUrl(link, headerSet, startSec), contentType: 'video/mp4', live: false, seekable: false, offsetSec: startSec, durationSec, mag: !!headerSet };
-});
-
-route('POST', '/api/cast/stop', () => { arreterCast(); return { ok: true }; });
-
 // Film relancé avec le son converti : le lecteur ajoute offsetSec à sa position (départ à startSec).
 function filmAac(link: string, headerSet: string | undefined, startSec: number, title: string, source: string) {
   return { url: filmAacUrl(link, headerSet, startSec), type: 'file', audioAac: true, converted: true, offsetSec: Math.floor(startSec), title, origin: link, source };
@@ -649,24 +595,10 @@ function serveStatic(pathname: string, res: ServerResponse): boolean {
 // ---------------------------------------------------------------------------
 // Serveur
 // ---------------------------------------------------------------------------
-const SANS_CATALOGUE = /^\/api\/(settings|mag\/|sauvegarde|jellyfin\/image|diag\/|suggestions|streams\/test|cast\/stop)/;
+const SANS_CATALOGUE = /^\/api\/(settings|mag\/|sauvegarde|jellyfin\/image|diag\/|suggestions|streams\/test)/;
 export const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://localhost');
   try {
-    // La TV (récepteur Cast) lit les flux depuis une autre origine : CORS ouvert sur ce qui lui est servi.
-    if (/^\/api\/(proxy|remux|cast\/hls)\//.test(url.pathname)) {
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
-      if (req.method === 'OPTIONS') {
-        res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS', 'Access-Control-Allow-Headers': 'Range, Content-Type', 'Access-Control-Max-Age': '86400' }).end();
-        return;
-      }
-    }
-    if (url.pathname.startsWith('/api/cast/hls/')) {
-      const [, , , , id, fichier] = url.pathname.split('/');
-      servirHls(req, res, id || '', fichier || '');
-      return;
-    }
     if (url.pathname.startsWith('/api/proxy/')) {
       const token = url.pathname.split('/')[3] || '';
       await handleProxy(req, res, token);

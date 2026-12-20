@@ -32,11 +32,6 @@ export function setHeaderProvider(id: string, fn: (() => Record<string, string>)
   if (fn) headerProviders.set(id, fn); else headerProviders.delete(id);
 }
 
-/** En-têtes à envoyer au fournisseur pour un groupe de flux (vide si inconnu). */
-export function headersFor(id?: string): Record<string, string> {
-  return id ? headerProviders.get(id)?.() ?? {} : {};
-}
-
 function key(): Buffer { return createHash('sha256').update(getSecret()).digest(); }
 
 function encrypt(text: string): string {
