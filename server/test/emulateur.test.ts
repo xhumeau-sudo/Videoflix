@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { openDb, setSetting } from '../src/db.ts';
 import { MagClient } from '../src/sources/mag.ts';
 import { proxyUrl, remuxUrl, handleProxy, handleRemux, hasFfmpeg } from '../src/proxy.ts';
-import { activerEmulateur, arreterEmulateur, etatEmulateur, MagStoppedError, setPriseReglages, stopPrise, verifierInactivite, suivreFlux, signalerLecture, INACTIVITE_MS } from '../src/emulateur.ts';
+import { activerEmulateur, arreterEmulateur, etatEmulateur, MagStoppedError, setPriseReglages, stopPrise, controlerPrise, tourPrise, verifierInactivite, suivreFlux, signalerLecture, INACTIVITE_MS } from '../src/emulateur.ts';
 
 // Interrupteur de l'émulateur MAG (16/12) : arrêté, plus AUCUNE requête vers le portail et les lectures en cours
 // sont coupées ; actif, un ordre d'arrêt part vers la prise Box Maroc (Maison Plaisir) dès l'activation puis toutes les 30 s.
@@ -136,6 +136,79 @@ test('activation : ordre d\'arrêt envoyé à la prise Box Maroc avec la clé, a
   assert.equal(etat.prise.derniereErreur, null);
   await arreterEmulateur();
   assert.equal(etatEmulateur().actif, false);
+});
+
+test('toutes les 30 s : état lu, ordre d\'arrêt seulement si la prise est allumée', async () => {
+  const recus: string[] = [];
+  let on = false;
+  const maison = await listen(createServer((req, res) => {
+    recus.push(`${req.method} ${req.url} ${req.headers['x-service-key'] === 'k'.repeat(40) ? 'clé' : 'sans clé'}`);
+    if (req.method === 'POST') on = false;
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id: 'prise-box', online: true, on, power_w: on ? 7.5 : 0, current_ma: 61, voltage_v: 233.9, lu_a: '2026-12-20T20:58:00+01:00', service: 'videoflix' }));
+  }));
+  setPriseReglages({ url: maison, id: 'prise-box', cle: 'k'.repeat(40) });
+  await activerEmulateur();
+  assert.deepEqual(recus, ['POST /api/ext/prises/prise-box/eteindre clé'], 'activation : ordre d\'arrêt direct');
+
+  recus.length = 0;
+  assert.equal(await controlerPrise(), true);
+  assert.deepEqual(recus, ['GET /api/ext/prises/prise-box/etat clé'], 'éteinte : lecture seule');
+  assert.equal(etatEmulateur().prise.allumee, false);
+  assert.equal(etatEmulateur().prise.puissanceW, 0);
+
+  recus.length = 0;
+  on = true;                                   // quelqu'un rallume la vraie box
+  assert.equal(await controlerPrise(), true);
+  assert.deepEqual(recus, ['GET /api/ext/prises/prise-box/etat clé', 'POST /api/ext/prises/prise-box/eteindre clé']);
+  assert.equal(etatEmulateur().prise.allumee, false);
+  assert.ok(etatEmulateur().prise.derniereExtinction);
+  await arreterEmulateur();
+});
+
+test('sans contrôle : ordre d\'arrêt à l\'activation seulement ; contrôle relancé ensuite à la demande', async () => {
+  const recus: string[] = [];
+  const maison = await listen(createServer((req, res) => {
+    recus.push(`${req.method} ${req.url}`);
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id: 'prise-box', on: true, online: true }));
+  }));
+  setPriseReglages({ url: maison, id: 'prise-box', cle: 'k'.repeat(40) });
+  const etat = await activerEmulateur({ controle: false });
+  assert.equal(etat.controle, false);
+  assert.deepEqual(recus, ['POST /api/ext/prises/prise-box/eteindre']);
+  await tourPrise();
+  assert.deepEqual(recus, ['POST /api/ext/prises/prise-box/eteindre'], 'aucune lecture sans contrôle');
+  await arreterEmulateur();
+
+  recus.length = 0;
+  await activerEmulateur({ controle: true });
+  await tourPrise();
+  assert.deepEqual(recus, ['POST /api/ext/prises/prise-box/eteindre', 'GET /api/ext/prises/prise-box/etat', 'POST /api/ext/prises/prise-box/eteindre']);
+  assert.equal(etatEmulateur().controle, true);
+  await arreterEmulateur();
+});
+
+test('état illisible, prise hors ligne ou erreur 502 : erreur visible, aucun ordre envoyé', async () => {
+  const recus: string[] = [];
+  let corps: any = { on: 'oui' };
+  let code = 200;
+  const maison = await listen(createServer((req, res) => {
+    recus.push(`${req.method} ${req.url}`);
+    res.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify(corps));
+  }));
+  setPriseReglages({ url: maison, id: 'prise-box', cle: 'k'.repeat(40) });
+  await activerEmulateur();
+  recus.length = 0;
+  assert.equal(await controlerPrise(), false);
+  assert.match(etatEmulateur().prise.derniereErreur!, /illisible/);
+  corps = { id: 'prise-box', online: false, service: 'videoflix' };   // prise qui ne répond pas : ni « on » ni mesures
+  assert.equal(await controlerPrise(), false);
+  assert.match(etatEmulateur().prise.derniereErreur!, /hors ligne/);
+  code = 502; corps = { id: 'prise-box', online: false, error: 'État illisible' };
+  assert.equal(await controlerPrise(), false);
+  assert.equal(etatEmulateur().prise.derniereErreur, 'État illisible');
+  assert.deepEqual(recus, ['GET /api/ext/prises/prise-box/etat', 'GET /api/ext/prises/prise-box/etat', 'GET /api/ext/prises/prise-box/etat']);
+  assert.equal(etatEmulateur().prise.echecsDeSuite, 3);
+  await arreterEmulateur();
 });
 
 test('prise injoignable : l\'erreur est visible dans l\'état', async () => {

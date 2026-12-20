@@ -12,7 +12,7 @@ import { scanLibrary, needsTranscode, getUserData, streamPath, savePosition, set
 import { etatAdultes, reglerAdultes, CodeError } from './adultes.ts';
 import { filmAacUrl, handleProxy, handleRemux, hasFfmpeg, proxyUrl, remuxUrl } from './proxy.ts';
 import * as svc from './services.ts';
-import { activerEmulateur, arreterEmulateur, etatEmulateur, initEmulateur, MagStoppedError, priseReglages, setPriseReglages, emulateurActif, signalerLecture } from './emulateur.ts';
+import { activerEmulateur, arreterEmulateur, etatEmulateur, initEmulateur, MagStoppedError, priseReglages, setPriseReglages, emulateurActif, signalerLecture, setControle, controlerPrise } from './emulateur.ts';
 import { tabView, categoryView, searchView, preparerCartes, rafraichirCartes, rafraichirCartesDe, refreshFicheCards, warmCards, groupRep, setFavori, estMasque, type SortKey } from './views.ts';
 import { itemDetail } from './detail.ts';
 import { guide } from './epg.ts';
@@ -539,8 +539,11 @@ route('GET', '/api/mag/emulateur', etatMag);
 route('POST', '/api/mag/emulateur', async ({ body }) => {
   const b = await body();
   if (b.prise && typeof b.prise === 'object') setPriseReglages(b.prise);
-  if (b.actif === true) await activerEmulateur();
+  // controle : contrôle de la prise toutes les 30 s, choisi à l'activation (ou changé pendant que l'émulateur tourne).
+  const controle = typeof b.controle === 'boolean' ? b.controle : undefined;
+  if (b.actif === true) await activerEmulateur({ controle });
   else if (b.actif === false) await arreterEmulateur();
+  else if (controle !== undefined) { setControle(controle); if (controle && emulateurActif()) await controlerPrise(); }
   return etatMag();
 });
 // Le lecteur joue un flux du portail (pas en pause) : repousse l'arrêt automatique de l'émulateur.
@@ -670,7 +673,7 @@ async function scheduler(): Promise<void> {
 
 if (process.env.VIDEOFLIX_NO_LISTEN !== '1') {
   server.listen(PORT, () => log.info(`Vidéoflix ${VERSION} prêt sur http://localhost:${PORT}`));
-  initEmulateur();   // émulateur MAG resté actif : l'ordre d'arrêt à la prise Box Maroc reprend tout de suite
+  initEmulateur();   // émulateur MAG resté actif : le contrôle de la prise Box Maroc reprend tout de suite
   // Catalogue et cartes préparés à part dès le démarrage : le serveur répond pendant ce temps.
   void svc.startCatalog();
   // Surveillance : blocages du serveur et mémoire, dans le journal.
