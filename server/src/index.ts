@@ -670,7 +670,7 @@ async function scheduler(): Promise<void> {
 
 if (process.env.VIDEOFLIX_NO_LISTEN !== '1') {
   server.listen(PORT, () => log.info(`Vidéoflix ${VERSION} prêt sur http://localhost:${PORT}`));
-  initEmulateur();   // émulateur MAG resté actif : l'ordre d'arrêt à la prise Box Maroc reprend tout de suite
+  initEmulateur();   // émulateur MAG resté actif : le contrôle de la prise Box Maroc reprend tout de suite
   // Catalogue et cartes préparés à part dès le démarrage : le serveur répond pendant ce temps.
   void svc.startCatalog();
   // Surveillance : blocages du serveur et mémoire, dans le journal.

@@ -818,8 +818,8 @@ function magStatus(e) {
   if (e.actif) {
     const p = e.prise;
     const prise = !p.configuree ? '<span class="bad">Prise Box Maroc : clé de Maison Plaisir non renseignée, aucun ordre d\'arrêt envoyé.</span>'
-      : p.derniereErreur ? `<span class="bad">Prise Box Maroc : ordre d'arrêt NON accepté (${esc(p.derniereErreur)}) — ${p.echecsDeSuite} échec(s) de suite, dernier essai à ${heure(p.dernierEnvoi)}.</span>`
-      : `<span class="ok">Prise Box Maroc : ordre d'arrêt accepté à ${heure(p.dernierSucces)}, renvoyé toutes les 30 s.</span>`;
+      : p.derniereErreur ? `<span class="bad">Prise Box Maroc : état NON lu (${esc(p.derniereErreur)}) — ${p.echecsDeSuite} échec(s) de suite, dernier essai à ${heure(p.dernierEnvoi)}.</span>`
+      : `<span class="ok">Prise Box Maroc : ${p.allumee ? 'allumée' : 'éteinte'} à ${heure(p.dernierSucces)}, état relu toutes les 30 s.${p.derniereExtinction ? ` Dernière extinction par Vidéoflix à ${heure(p.derniereExtinction)}.` : ''}</span>`;
     const auto = e.arretAutoDansSec != null ? ` Arrêt automatique dans ${Math.ceil(e.arretAutoDansSec / 60)} min sans activité.` : '';
     return `<p><strong class="ok">● Émulateur actif</strong> — ${e.lecturesEnCours} lecture(s) en cours.${auto}</p><p>${prise}</p>`;
   }
@@ -884,7 +884,7 @@ async function renderAdultesPanel(el) {
 async function renderMagPanel(el) {
   const draw = (e) => {
     el.innerHTML = `<h2>Émulateur MAG (abonnement Box Maroc)</h2>
-      <p class="muted small">Le vrai boîtier et Vidéoflix ne doivent jamais utiliser l'abonnement en même temps. Actif : Vidéoflix envoie un ordre d'arrêt à la prise Box Maroc toutes les 30 s. Arrêté : plus aucune requête vers le portail, lectures en cours coupées.</p>
+      <p class="muted small">Le vrai boîtier et Vidéoflix ne doivent jamais utiliser l'abonnement en même temps. Actif : Vidéoflix lit l'état de la prise Box Maroc toutes les 30 s et l'éteint si elle est allumée. Arrêté : plus aucune requête vers le portail, lectures en cours coupées.</p>
       <div id="mag-state">${magStatus(e)}</div>
       <div class="actions">${e.actif
         ? '<button class="btn danger" id="mag-off">Arrêter l\'émulateur MAG</button>'
@@ -906,7 +906,7 @@ async function renderMagPanel(el) {
     q('p-save').addEventListener('click', () => send({ prise: { url: q('p-url').value, id: q('p-id').value, cle: q('p-cle').value } }, () => 'Prise enregistrée'));
   };
   draw(await api('/api/mag/emulateur'));
-  // État tenu à jour tant que la page est ouverte (ordre d'arrêt toutes les 30 s, connexions).
+  // État tenu à jour tant que la page est ouverte (état de la prise relu toutes les 30 s, connexions).
   clearInterval(magTimer);
   magTimer = setInterval(async () => {
     if (!document.body.contains(el)) { clearInterval(magTimer); return; }

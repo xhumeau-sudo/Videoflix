@@ -9,8 +9,10 @@ import { log, registerSecret } from './log.ts';
  * - Arrêté (par défaut) : AUCUNE requête ne part vers le portail. Chaque appel du client MAG et chaque lecture relayée
  *   passe par ce module, qui refuse ; à l'arrêt, les requêtes en cours sont interrompues et les lectures coupées
  *   (relais fermé, ffmpeg tué). L'état confirme qu'il ne reste aucune connexion.
- * - Actif : toutes les 30 s, un ordre d'arrêt est envoyé à la prise « Box Maroc » par Maison Plaisir
- *   (POST /api/ext/prises/<id>/eteindre, clé de service), le premier dès l'activation.
+ * - Actif : toutes les 30 s, l'état de la prise « Box Maroc » est lu par Maison Plaisir (GET /api/ext/prises/<id>,
+ *   clé de service). Allumée : un ordre d'arrêt part (POST /api/ext/prises/<id>/eteindre). Éteinte : rien n'est
+ *   envoyé. À l'activation (et au redémarrage du serveur émulateur actif), l'ordre d'arrêt part d'emblée, sans lire
+ *   l'état d'abord (demande de Xavier, 20/12).
  * - Arrêt automatique après 30 min sans activité (demande de Xavier, 16/12) : l'activité, c'est une requête au portail
  *   ou un lecteur qui joue vraiment (signal envoyé par le lecteur). Un film en pause ne compte pas, même si sa
  *   connexion reste ouverte : il est coupé au bout de 30 min.
@@ -134,8 +136,9 @@ export async function activerEmulateur(): Promise<EtatEmulateur> {
   arretAuto = false;
   activite();
   log.info('Émulateur MAG activé');
+  prise.echecsDeSuite = 0;                     // compteur d'échecs propre à cette activation
   demarrerPrise();
-  await eteindrePrise();
+  await controlerPrise(true);
   return etatEmulateur();
 }
 
@@ -144,13 +147,20 @@ export async function activerEmulateur(): Promise<EtatEmulateur> {
 // ---------------------------------------------------------------------------
 export interface EtatPrise {
   configuree?: boolean;
+  /** Dernière lecture de l'état (réussie ou non). */
   dernierEnvoi: string | null;
+  /** Dernière lecture réussie. */
   dernierSucces: string | null;
   derniereErreur: string | null;
   echecsDeSuite: number;
+  /** État lu à la dernière lecture réussie : true = allumée, false = éteinte, null = inconnu. */
+  allumee: boolean | null;
+  /** Dernier ordre d'arrêt accepté (la prise était allumée). */
+  derniereExtinction: string | null;
 }
-const prise: EtatPrise = { dernierEnvoi: null, dernierSucces: null, derniereErreur: null, echecsDeSuite: 0 };
+const prise: EtatPrise = { dernierEnvoi: null, dernierSucces: null, derniereErreur: null, echecsDeSuite: 0, allumee: null, derniereExtinction: null };
 let minuterie: ReturnType<typeof setInterval> | null = null;
+let controleEnCours: Promise<boolean> | null = null;
 
 export function priseReglages(): { url: string; id: string; cle: string } {
   const r = getSetting<{ url?: string; id?: string; cle?: string }>('prisePourMag', {}) || {};
@@ -169,8 +179,27 @@ export function setPriseReglages(b: { url?: string; id?: string; cle?: string })
 
 export function priseConfiguree(): boolean { return priseReglages().cle.length > 0; }
 
-/** Envoie un ordre d'arrêt à la prise (sans lire son état d'abord). */
-export async function eteindrePrise(): Promise<boolean> {
+async function appelMaison(r: { url: string; id: string; cle: string }, suffixe: string, method: 'GET' | 'POST'): Promise<any> {
+  const res = await fetchWithTimeout(`${r.url}/api/ext/prises/${encodeURIComponent(r.id)}${suffixe}`, {
+    method, headers: { 'X-Service-Key': r.cle }, timeoutMs: 15000,
+  });
+  let corps: any = null;
+  try { corps = await res.json(); } catch { /* corps vide */ }
+  if (!res.ok) throw new Error(corps?.error || `HTTP ${res.status}`);
+  return corps;
+}
+
+/**
+ * Lit l'état de la prise ; si elle est allumée, envoie un ordre d'arrêt. Renvoie true si tout s'est bien passé.
+ * d'emblee = true (activation) : ordre d'arrêt envoyé directement, sans lire l'état.
+ */
+export function controlerPrise(dEmblee = false): Promise<boolean> {
+  // Un contrôle à la fois (activation et minuterie peuvent tomber ensemble).
+  if (!controleEnCours) controleEnCours = controler(dEmblee).finally(() => { controleEnCours = null; });
+  return controleEnCours;
+}
+
+async function controler(dEmblee: boolean): Promise<boolean> {
   const r = priseReglages();
   prise.dernierEnvoi = new Date().toISOString();
   if (!r.cle) {
@@ -179,23 +208,30 @@ export async function eteindrePrise(): Promise<boolean> {
     return false;
   }
   try {
-    const res = await fetchWithTimeout(`${r.url}/api/ext/prises/${encodeURIComponent(r.id)}/eteindre`, {
-      method: 'POST', headers: { 'X-Service-Key': r.cle }, timeoutMs: 15000,
-    });
-    if (!res.ok) {
-      let msg = `HTTP ${res.status}`;
-      try { msg = (await res.json() as any)?.error || msg; } catch { /* corps vide */ }
-      throw new Error(msg);
+    let allumee = true;
+    if (!dEmblee) {
+      const etat = await appelMaison(r, '', 'GET');
+      if (typeof etat?.on !== 'boolean') throw new Error('état de la prise illisible (réponse sans « on »)');
+      if (etat.online === false) throw new Error('prise hors ligne pour Maison Plaisir');
+      allumee = etat.on;
+    }
+    prise.allumee = allumee;
+    if (allumee) {
+      const apres = await appelMaison(r, '/eteindre', 'POST');
+      prise.allumee = typeof apres?.on === 'boolean' ? apres.on : false;
+      prise.derniereExtinction = new Date().toISOString();
+      if (!dEmblee) log.info('Prise Box Maroc allumée : ordre d\'arrêt envoyé');
     }
     prise.dernierSucces = prise.dernierEnvoi;
     prise.derniereErreur = null;
-    if (prise.echecsDeSuite) log.info('Prise Box Maroc : ordre d\'arrêt de nouveau accepté');
+    if (prise.echecsDeSuite) log.info('Prise Box Maroc : de nouveau joignable');
     prise.echecsDeSuite = 0;
     return true;
   } catch (err) {
+    prise.allumee = null;
     prise.derniereErreur = err instanceof Error ? err.message : String(err);
     prise.echecsDeSuite++;
-    if (prise.echecsDeSuite === 1 || prise.echecsDeSuite % 10 === 0) log.warn(`Prise Box Maroc : ordre d'arrêt non accepté (${prise.echecsDeSuite} de suite) :`, prise.derniereErreur);
+    if (prise.echecsDeSuite === 1 || prise.echecsDeSuite % 10 === 0) log.warn(`Prise Box Maroc : contrôle impossible (${prise.echecsDeSuite} de suite) :`, prise.derniereErreur);
     return false;
   }
 }
@@ -204,8 +240,8 @@ export function demarrerPrise(): void {
   if (minuterie) return;
   minuterie = setInterval(() => {
     if (!emulateurActif()) { stopPrise(); return; }
-    // L'arrêt automatique coupe l'émulateur avant tout envoi à la prise (la vraie box peut alors reprendre).
-    void verifierInactivite().then((arrete) => { if (!arrete) void eteindrePrise(); });
+    // L'arrêt automatique coupe l'émulateur avant tout contrôle de la prise (la vraie box peut alors reprendre).
+    void verifierInactivite().then((arrete) => { if (!arrete) void controlerPrise(); });
   }, PRISE_INTERVALLE_MS);
   minuterie.unref?.();
 }
@@ -230,5 +266,5 @@ export async function verifierInactivite(now = Date.now()): Promise<boolean> {
 export function initEmulateur(): void {
   const c = priseReglages().cle;
   if (c) registerSecret(c);
-  if (emulateurActif()) { activite(); demarrerPrise(); void eteindrePrise(); }
+  if (emulateurActif()) { activite(); demarrerPrise(); void controlerPrise(true); }
 }
