@@ -3,8 +3,16 @@ import { api, toast } from './api.js';
 // Lecteur unique : HLS (hls.js), MPEG-TS (mpegts.js) ou fichier direct.
 const el = () => document.getElementById('player');
 const video = () => document.getElementById('video');
-// Mémoire tampon des directs : la lecture démarre quand 10 s d'avance sont chargées.
-const BUFFER_SEC = 10;
+// Mémoire tampon des directs : la lecture démarre quand BUFFER_SEC d'avance sont chargées
+// (10 s par défaut, réglable dans Paramètres → Lecture, demande de Xavier du 20/12).
+let BUFFER_SEC = 10;
+let tamponLu = false;
+/** Durée de la mémoire tampon (secondes), après un changement dans Paramètres. */
+export function reglerTampon(sec) { BUFFER_SEC = Math.min(60, Math.max(0, Number(sec) || 0)); tamponLu = true; }
+async function lireTampon() {
+  if (tamponLu) return;
+  try { const s = await api('/api/settings'); if (s.tamponSec != null) reglerTampon(s.tamponSec); } catch { /* garde 10 s */ }
+}
 let zapper = null, playSeq = 0;
 // Film ou épisode en cours : { key, kind, title, season, episode } (reprise de lecture, épisode suivant). null pour un direct.
 let media = null;
@@ -39,14 +47,14 @@ function bufferedAhead(v) {
   return 0;
 }
 
-// Attend BUFFER_SEC d'avance (30 s au plus) avant de lancer un direct.
+// Attend BUFFER_SEC d'avance (au plus 20 s de plus que prévu) avant de lancer un direct.
 function playWhenBuffered(v, entryId) {
   const status = document.getElementById('player-error');
   const started = Date.now();
   const tick = () => {
     if (current?.entryId !== entryId) return;
     const ahead = bufferedAhead(v);
-    if (ahead >= BUFFER_SEC || (Date.now() - started > 30000 && ahead > 0)) {
+    if (ahead >= BUFFER_SEC || (Date.now() - started > Math.max(30, BUFFER_SEC + 20) * 1000 && ahead > 0)) {
       if (status.dataset.buffering) { status.hidden = true; delete status.dataset.buffering; }
       if (v.buffered.length && v.currentTime < v.buffered.start(0)) v.currentTime = v.buffered.start(0);
       v.play().catch(() => {});
@@ -91,7 +99,7 @@ function showError(msg, kind = '') {
 function playHls(url) {
   const v = video();
   if (window.Hls && Hls.isSupported()) {
-    hls = new Hls({ enableWorker: true, lowLatencyMode: false, liveSyncDuration: BUFFER_SEC + 4, maxBufferLength: 30,
+    hls = new Hls({ enableWorker: true, lowLatencyMode: false, liveSyncDuration: BUFFER_SEC + 4, maxBufferLength: Math.max(30, BUFFER_SEC + 20),
       manifestLoadingMaxRetry: 6, levelLoadingMaxRetry: 6, fragLoadingMaxRetry: 6 });
     // Reprise automatique (coupure du fournisseur ou NAS occupé quelques secondes) : on relance le chargement
     // au lieu d'abandonner ; message seulement après 6 essais ratés de suite.
@@ -159,6 +167,8 @@ async function detectType(url) {
  */
 export async function play(entryId, title, options = {}) {
   const seq = ++playSeq;
+  await lireTampon();
+  if (seq !== playSeq) return;
   cleanup();
   zapper = options.zap || null;
   media = options.media && options.media.kind !== 'live' ? options.media : null;

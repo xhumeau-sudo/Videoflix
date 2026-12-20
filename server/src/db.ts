@@ -48,6 +48,8 @@ export function openDb(file: string): DatabaseSync {
     );
     CREATE INDEX IF NOT EXISTS entries_source ON entries(source_id);
     CREATE INDEX IF NOT EXISTS entries_source_url ON entries(source_id, url);
+    -- Comptes par source (flux et flux morts) lus dans l'index : sans lui, toute la table était parcourue (2 à 14 s sur le NAS).
+    CREATE INDEX IF NOT EXISTS entries_source_status ON entries(source_id, status);
     CREATE INDEX IF NOT EXISTS entries_export ON entries(source_id, kind, grp COLLATE NOCASE, name COLLATE NOCASE);
     CREATE TABLE IF NOT EXISTS tmdb_cache (key TEXT PRIMARY KEY, data TEXT NOT NULL, fetched_at TEXT NOT NULL DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS tmdb_override (item_key TEXT PRIMARY KEY, tmdb_id INTEGER NOT NULL, media_type TEXT NOT NULL);
@@ -104,7 +106,9 @@ function rowToSource(r: any): Source {
     enabled: !!r.enabled, lastRefresh: r.last_refresh, lastError: r.last_error, entryCount: r.cnt ?? 0, deadCount: r.dead ?? 0,
   };
 }
-export function listSources(): Source[] {
+/** `comptes: false` : sans le nombre de flux (tâches automatiques, construction du catalogue). */
+export function listSources(opts: { comptes?: boolean } = {}): Source[] {
+  if (opts.comptes === false) return (prep('SELECT * FROM sources ORDER BY id').all()).map(rowToSource);
   return (prep(`SELECT s.*, (SELECT COUNT(*) FROM entries e WHERE e.source_id = s.id) AS cnt, (SELECT COUNT(*) FROM entries e WHERE e.source_id = s.id AND e.status = 'dead') AS dead FROM sources s ORDER BY s.id`).all()).map(rowToSource);
 }
 export function getSource(id: number): Source | undefined {

@@ -1,5 +1,5 @@
 import { api, esc, toast, fmtDate, newNavigation, isAbort } from './api.js';
-import { play, initPlayer } from './player.js';
+import { play, initPlayer, reglerTampon } from './player.js';
 
 const view = document.getElementById('view');
 const searchInput = document.getElementById('search-input');
@@ -250,7 +250,13 @@ async function renderSteps(kind, query) {
   if (cached) draw(cached);
   else if (keepScrollPage(kind)) view.querySelector('.more-btn')?.replaceWith(Object.assign(document.createElement('span'), { className: 'muted', textContent: 'Chargement…' }));
   else view.innerHTML = `<p class="muted">Chargement…</p>`;
-  const data = await api(url);
+  // Juste après un redémarrage du serveur, le catalogue se prépare (jusqu'à une minute sur le NAS) : on le dit.
+  const lent = setTimeout(() => {
+    const p = view.querySelector('p.muted');
+    if (p && p.textContent === 'Chargement…') p.textContent = 'Vidéoflix vient de redémarrer : le catalogue se prépare, encore quelques secondes…';
+  }, 5000);
+  let data;
+  try { data = await api(url); } finally { clearTimeout(lent); }
   if (location.hash.replace(/^#\/?/, '').split('?')[0] !== KIND_TAB[kind]) return;
   if (JSON.stringify(data).length < 400000) saveTabCache(url, data);
   if (!cached || JSON.stringify(cached) !== JSON.stringify(data)) draw(data);
@@ -707,6 +713,7 @@ async function renderSettings() {
       <div class="field"><label for="test">Tester les flux toutes les (heures, 0 = jamais)</label><input id="test" type="number" min="0" value="${esc(s.autoTestHours)}"></div>
       <label class="check"><input type="checkbox" id="after" ${s.testAfterRefresh ? 'checked' : ''}> Tester les flux d'une source après chaque rafraîchissement manuel</label>
       <h2>Lecture</h2>
+      <div class="field"><label for="tampon">Mémoire tampon des chaînes TV (secondes chargées avant de lancer, 0 à 60)</label><input id="tampon" type="number" min="0" max="60" value="${esc(s.tamponSec ?? 10)}"></div>
       <label class="check"><input type="checkbox" id="proxy" ${s.useProxy ? 'checked' : ''}> Faire passer les flux publics par le serveur Vidéoflix (évite les blocages du navigateur)</label>
       <h2>Mise à jour automatique du NAS</h2>
       <p class="muted small">GitHub prépare chaque nouvelle version de Vidéoflix ; le NAS la récupère tout seul (tâche « videoflix-update » planifiée
@@ -727,7 +734,8 @@ async function renderSettings() {
   $('f').onsubmit = async (e) => {
     e.preventDefault();
     try {
-      await api('/api/settings', { method: 'PUT', body: { tmdbKey: $('tmdb').value, autoRefreshHours: Number($('refresh').value), autoTestHours: Number($('test').value), testAfterRefresh: $('after').checked, useProxy: $('proxy').checked, cleGithub: $('ghcr').value } });
+      await api('/api/settings', { method: 'PUT', body: { tmdbKey: $('tmdb').value, autoRefreshHours: Number($('refresh').value), autoTestHours: Number($('test').value), testAfterRefresh: $('after').checked, useProxy: $('proxy').checked, tamponSec: Number($('tampon').value), cleGithub: $('ghcr').value } });
+      reglerTampon(Number($('tampon').value));
       toast('Paramètres enregistrés');
       render();
     } catch (err) { toast(err.message, true); }

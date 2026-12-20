@@ -269,3 +269,12 @@ test('test des flux : temps restant estimé et bouton « Arrêter le test » (16
   db.deleteSource(src.id);
   lent.closeAllConnections?.(); lent.close();
 });
+
+test('mémoire tampon des chaînes réglable dans Paramètres (10 s par défaut, 0 à 60)', async () => {
+  assert.equal((await (await fetch(`${base}/api/settings`)).json()).tamponSec, 10);
+  const put = (v: unknown) => fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tamponSec: v }) }).then((r) => r.json());
+  assert.equal((await put(25)).tamponSec, 25);
+  assert.equal((await put(500)).tamponSec, 60);
+  assert.equal((await put(-3)).tamponSec, 0);
+  await put(10);
+});

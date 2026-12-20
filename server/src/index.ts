@@ -13,7 +13,7 @@ import { etatAdultes, reglerAdultes, CodeError } from './adultes.ts';
 import { filmAacUrl, handleProxy, handleRemux, hasFfmpeg, proxyUrl, remuxUrl } from './proxy.ts';
 import * as svc from './services.ts';
 import { activerEmulateur, arreterEmulateur, etatEmulateur, initEmulateur, MagStoppedError, priseReglages, setPriseReglages, emulateurActif, signalerLecture } from './emulateur.ts';
-import { tabView, categoryView, searchView, invalidateCards, refreshFicheCards, warmCards, groupRep, setFavori, estMasque, type SortKey } from './views.ts';
+import { tabView, categoryView, searchView, preparerCartes, rafraichirCartes, rafraichirCartesDe, refreshFicheCards, warmCards, groupRep, setFavori, estMasque, type SortKey } from './views.ts';
 import { itemDetail } from './detail.ts';
 import { arreterCast, demarrerDirect, dureeFilm, servirHls } from './cast.ts';
 import { guide } from './epg.ts';
@@ -31,7 +31,7 @@ mkdirSync(join(DATA, 'uploads'), { recursive: true });
 sauvegarde.dossierSauvegarde(resolve(process.env.VIDEOFLIX_BACKUP_DIR ?? join(DATA, 'sauvegardes')));
 svc.registerSourceSecrets();
 setEnrichmentListener(() => refreshFicheCards());
-svc.setOnCatalogRebuilt(() => { catalogueChange(); warmCards(); });
+svc.setOnCatalogRebuilt(preparerCartes, () => { catalogueChange(); warmCards(); });
 
 // ---------------------------------------------------------------------------
 // Petit routeur
@@ -97,7 +97,7 @@ function validateConfig(type: SourceType, c: any): Record<string, any> {
 
 route('GET', '/api/sources', () => db.listSources().map(publicSource));
 route('GET', '/api/suggestions', () => {
-  const existing = db.listSources();
+  const existing = db.listSources({ comptes: false });
   return suggestions().map((s) => ({ ...s, added: existing.some((e) => e.type === s.type && (!s.config.url || e.config.url === s.config.url)) }));
 });
 route('GET', '/api/mag/propose-mac', () => ({ mac: proposeMac(), models: MAG_MODELS }));
@@ -324,7 +324,7 @@ route('POST', '/api/item/tmdb', async ({ body }) => {
   const b = await body();
   const item = itemOr404(b.key);
   db.tmdbOverrideSet(item.key, b.tmdbId == null ? null : Number(b.tmdbId), item.kind === 'series' ? 'tv' : 'movie');
-  invalidateCards();
+  rafraichirCartesDe(new Set([item.key]));   // cette carte seulement (avant : toutes, 15 s de blocage sur le NAS)
   return { ok: true };
 });
 
@@ -490,9 +490,8 @@ route('POST', '/api/sauvegarde/restaurer', async ({ req, query }) => {
   let r;
   try { r = sauvegarde.restaurer(data); } catch (err) { throw new HttpError(400, (err as Error).message); }
   svc.registerSourceSecrets();
-  invalidateCards();
   catalogueChange();
-  svc.invalidateCatalog({ background: true });
+  svc.invalidateCatalog({ background: true });   // cartes refaites avec le nouveau catalogue
   await svc.catalogReady();
   for (const id of r.sourcesAjoutees) void svc.refreshSource(id).catch(() => {});
   return { ok: true, sourcesAjoutees: r.sourcesAjoutees.length };
@@ -577,6 +576,7 @@ function publicSettings() {
     autoRefreshHours: db.getSetting('autoRefreshHours', 12),
     testAfterRefresh: db.getSetting('testAfterRefresh', true),
     useProxy: db.getSetting('useProxy', true),
+    tamponSec: Number(db.getSetting('tamponSec', 10)),
     tvContinent: String(db.getSetting('tvContinent', '') || ''),
     tvCountry: String(db.getSetting('tvCountry', '') || ''),
     majAuto: etatMaj(),
@@ -601,7 +601,8 @@ route('POST', '/api/mag/emulateur', async ({ body }) => {
 route('POST', '/api/mag/lecture', () => { signalerLecture(); return { ok: true }; });
 route('PUT', '/api/settings', async ({ body }) => {
   const b = await body();
-  if (typeof b.tmdbKey === 'string' && !b.tmdbKey.startsWith('••••')) { db.setSetting('tmdbKey', b.tmdbKey.trim()); invalidateCards(); }
+  if (typeof b.tmdbKey === 'string' && !b.tmdbKey.startsWith('••••')) { db.setSetting('tmdbKey', b.tmdbKey.trim()); rafraichirCartes(); }
+  if (b.tamponSec !== undefined) db.setSetting('tamponSec', Math.min(60, Math.max(0, Math.round(Number(b.tamponSec) || 0))));
   if (b.autoTestHours !== undefined) db.setSetting('autoTestHours', Math.max(0, Number(b.autoTestHours) || 0));
   if (b.autoRefreshHours !== undefined) db.setSetting('autoRefreshHours', Math.max(0, Number(b.autoRefreshHours) || 0));
   if (b.testAfterRefresh !== undefined) db.setSetting('testAfterRefresh', !!b.testAfterRefresh);
@@ -648,6 +649,7 @@ function serveStatic(pathname: string, res: ServerResponse): boolean {
 // ---------------------------------------------------------------------------
 // Serveur
 // ---------------------------------------------------------------------------
+const SANS_CATALOGUE = /^\/api\/(settings|mag\/|sauvegarde|jellyfin\/image|diag\/|suggestions|streams\/test|cast\/stop)/;
 export const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://localhost');
   try {
@@ -676,6 +678,10 @@ export const server = createServer(async (req, res) => {
       return;
     }
     if (url.pathname.startsWith('/api/')) {
+      // Juste après le démarrage, le catalogue se prépare à part : ce qui en a besoin attend qu'il soit prêt
+      // (le reste, réglages, lecture en cours, émulateur, répond tout de suite).
+      const attente = svc.catalogPending();
+      if (attente && !SANS_CATALOGUE.test(url.pathname)) await attente;
       for (const r of routes) {
         if (r.method !== req.method) continue;
         const m = url.pathname.match(r.re);
@@ -714,7 +720,7 @@ async function scheduler(): Promise<void> {
   if (sauvegarde.etat().derniere !== new Date().toISOString().slice(0, 10)) sauvegarde.sauvegarder();
   const refreshH = Number(db.getSetting('autoRefreshHours', 12));
   if (refreshH > 0) {
-    for (const s of db.listSources().filter((x) => x.enabled)) {
+    for (const s of db.listSources({ comptes: false }).filter((x) => x.enabled)) {
       // Une MAC refusée attend un rafraîchissement manuel : pas de handshakes répétés.
       if (s.lastError === MAC_REFUSED) continue;
       if (s.type === 'mag' && !emulateurActif()) continue;   // émulateur arrêté : aucun appel au portail
@@ -733,8 +739,8 @@ async function scheduler(): Promise<void> {
 if (process.env.VIDEOFLIX_NO_LISTEN !== '1') {
   server.listen(PORT, () => log.info(`Vidéoflix ${VERSION} prêt sur http://localhost:${PORT}`));
   initEmulateur();   // émulateur MAG resté actif : l'ordre d'arrêt à la prise Box Maroc reprend tout de suite
-  // Catalogue et cartes préparés peu après le démarrage : le premier onglet s'ouvre sans attendre.
-  setTimeout(() => { try { svc.getCatalog(); warmCards(); } catch (err) { log.warn('Préparation du catalogue :', String(err)); } }, 3000);
+  // Catalogue et cartes préparés à part dès le démarrage : le serveur répond pendant ce temps.
+  void svc.startCatalog();
   // Surveillance : blocages du serveur et mémoire, dans le journal.
   let tick = Date.now();
   setInterval(() => {

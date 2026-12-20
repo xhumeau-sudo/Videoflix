@@ -51,7 +51,7 @@ export function metaFor(item: Item): { meta: Partial<Meta> | null; source: 'jell
   return { meta: m ?? null, source: m ? 'tmdb' : 'none' };
 }
 
-export function toCard(item: Item): Card {
+export function toCard(item: Item, titres?: Map<string, string>): Card {
   if (item.kind === 'live') {
     const names = item.streams.map((s) => s.name);
     const countries = countriesOf(names, item.tvgId, item.groups);
@@ -66,6 +66,7 @@ export function toCard(item: Item): Card {
     };
   }
   const { meta, source } = metaFor(item);
+  if (titres && meta?.title) titres.set(item.key, meta.title);
   const year = meta?.year ?? item.year;
   const genres = meta?.genres ?? [];
   return {
@@ -83,16 +84,21 @@ export function toCard(item: Item): Card {
 // (« Apocalipsis Z: Nuevo mundo », « Apocalypse Z : Nouveau Monde », … (DV)) ont la même fiche TMDB :
 // elles sont regroupées sous une seule carte, au titre français de la fiche, et la fiche propose toutes les versions.
 // ---------------------------------------------------------------------------
-/** Clé de la carte regroupée → clés de tous les titres regroupés (la première est la carte). */
-let groups = new Map<string, string[]>();
-const memberOf = new Map<string, string>();
+/** Regroupement d'un onglet : clé de la carte → clés de tous les titres regroupés (la première est la carte), et l'inverse. */
+interface Regroupement { groups: Map<string, string[]>; memberOf: Map<string, string> }
+const regroupements = new Map<Kind, Regroupement>();
 
-function frTitle(c: Card): string | undefined {
-  const it = getCatalog().byKey.get(c.key);
-  return it ? metaFor(it).meta?.title : undefined;
-}
-
-export function groupCards(cards: Card[]): Card[] {
+/**
+ * Regroupe les cartes d'un onglet. `titres` : titre français de la fiche de chaque titre, relevé en faisant les cartes
+ * (sans lui, la fiche est relue en base pour chaque version : des secondes de plus sur le NAS).
+ */
+export function groupCards(cards: Card[], titres?: Map<string, string>, reg: Regroupement = { groups: new Map(), memberOf: new Map() }): Card[] {
+  const { groups, memberOf } = reg;
+  const frTitle = (c: Card): string | undefined => {
+    if (titres) return titres.get(c.key);
+    const it = getCatalog().byKey.get(c.key);
+    return it ? metaFor(it).meta?.title : undefined;
+  };
   const byId = new Map<number, Card[]>();
   const out: (Card | number)[] = [];
   for (const c of cards) {
@@ -101,7 +107,6 @@ export function groupCards(cards: Card[]): Card[] {
     if (!g) { g = []; byId.set(c.tmdbId, g); out.push(c.tmdbId); }
     g.push(c);
   }
-  for (const [k, members] of groups) { for (const m of members) memberOf.delete(m); groups.delete(k); }
   return out.map((x) => {
     if (typeof x !== 'number') return x;
     const members = byId.get(x)!;
@@ -131,11 +136,17 @@ export function groupCards(cards: Card[]): Card[] {
 
 /** Clés de tous les titres regroupés avec celui-ci (lui seul s'il n'est pas regroupé). */
 export function groupKeys(key: string): string[] {
-  const rep = memberOf.get(key);
-  return rep ? groups.get(rep)! : [key];
+  for (const r of regroupements.values()) {
+    const rep = r.memberOf.get(key);
+    if (rep) return r.groups.get(rep) ?? [key];
+  }
+  return [key];
 }
 /** Carte qui représente ce titre (lui-même s'il n'est pas regroupé). */
-export function groupRep(key: string): string { return memberOf.get(key) ?? key; }
+export function groupRep(key: string): string {
+  for (const r of regroupements.values()) { const rep = r.memberOf.get(key); if (rep) return rep; }
+  return key;
+}
 
 export interface Filters { quality?: string; category?: string; genre?: string; q?: string; continent?: string; country?: string; sort?: SortKey }
 
@@ -155,8 +166,92 @@ function matches(card: Card, f: Filters): boolean {
 }
 
 // Cartes mises en cache tant que le catalogue et les fiches ne changent pas.
-let cardCache: { catalog: object; cards: Map<Kind, Card[]>; raw: Map<Kind, Card[]> } | null = null;
+interface CartesOnglet { raw: Card[]; cards: Card[]; titres: Map<string, string>; reg: Regroupement }
+type Catalogue = ReturnType<typeof getCatalog>;
+let cardCache: { catalog: object; onglets: Map<Kind, CartesOnglet> } | null = null;
 export function invalidateCards(): void { cardCache = null; }
+
+const KINDS: Kind[] = ['live', 'movie', 'series'];
+
+/**
+ * Cartes d'un onglet, faites par petits morceaux (`yield` entre deux) : sur le NAS, les 55 000 cartes de films
+ * prenaient 9 à 19 s d'un bloc, pendant lesquelles le serveur ne répondait plus (« Serveur occupé »).
+ */
+function* fabriquer(cat: Catalogue, kind: Kind): Generator<void, CartesOnglet> {
+  const raw: Card[] = [];
+  const titres = new Map<string, string>();
+  let n = 0;
+  for (const it of cat.items) {
+    if (it.kind !== kind) continue;
+    raw.push(toCard(it, titres));
+    if (++n % 200 === 0) yield;
+  }
+  yield;
+  const reg: Regroupement = { groups: new Map(), memberOf: new Map() };
+  const cards = kind === 'live' ? raw : groupCards(raw, titres, reg);
+  return { raw, cards, titres, reg };
+}
+
+function poser(cat: Catalogue, onglets: Map<Kind, CartesOnglet>): void {
+  cardCache = { catalog: cat, onglets };
+  for (const [kind, o] of onglets) regroupements.set(kind, o.reg);
+}
+
+/**
+ * Prépare les cartes des trois onglets pour ce catalogue sans bloquer le serveur : les anciennes restent servies
+ * jusqu'à ce que tout soit prêt, puis tout change d'un coup.
+ */
+export async function preparerCartes(cat: Catalogue): Promise<void> {
+  const onglets = new Map<Kind, CartesOnglet>();
+  for (const kind of KINDS) {
+    const t0 = Date.now();
+    const g = fabriquer(cat, kind);
+    let pause = Date.now();
+    for (;;) {
+      const r = g.next();
+      if (r.done) { onglets.set(kind, r.value); break; }
+      // Rend la main au serveur toutes les 30 ms environ.
+      if (Date.now() - pause > 30) { await new Promise((ok) => setImmediate(ok)); pause = Date.now(); }
+    }
+    log.info(`Cartes ${kind} : ${onglets.get(kind)!.cards.length} en ${Date.now() - t0} ms (en tâche de fond)`);
+  }
+  poser(cat, onglets);
+}
+
+let refaire: Promise<void> | null = null;
+let refaireEncore = false;
+/** Cartes à refaire (clé TMDB, sauvegarde restaurée…) : en tâche de fond, les actuelles restent servies. */
+export function rafraichirCartes(): void {
+  if (refaire) { refaireEncore = true; return; }
+  refaire = preparerCartes(getCatalog()).catch((err) => log.warn('Cartes :', String(err))).finally(() => {
+    refaire = null;
+    if (refaireEncore) { refaireEncore = false; rafraichirCartes(); }
+  });
+}
+
+/** Refait les cartes de ces titres seulement (fiche arrivée ou corrigée), puis le regroupement de leur onglet. */
+export function rafraichirCartesDe(keys: Set<string>): void {
+  if (!cardCache || !keys.size) return;
+  const cat = getCatalog();
+  if (cardCache.catalog !== cat) return;
+  for (const kind of ['movie', 'series'] as Kind[]) {
+    const o = cardCache.onglets.get(kind);
+    if (!o) continue;
+    let changed = false;
+    const next = o.raw.slice();
+    for (let i = 0; i < next.length; i++) {
+      if (!keys.has(next[i].key)) continue;
+      const item = cat.byKey.get(next[i].key);
+      if (item) { o.titres.delete(item.key); next[i] = toCard(item, o.titres); changed = true; }
+    }
+    if (!changed) continue;
+    // Nouveau tableau : les pages d'onglet en cache sont recalculées (regroupement compris).
+    const reg: Regroupement = { groups: new Map(), memberOf: new Map() };
+    const cards = groupCards(next, o.titres, reg);
+    cardCache.onglets.set(kind, { raw: next, cards, titres: o.titres, reg });
+    regroupements.set(kind, reg);
+  }
+}
 
 /**
  * Fiches arrivées en tâche de fond : les cartes films/séries sont refaites au plus une fois par
@@ -167,32 +262,15 @@ export function refreshFicheCards(): void {
   if (fichesTimer) return;
   fichesTimer = setTimeout(() => {
     fichesTimer = null;
-    if (!cardCache) return;
-    const cat = getCatalog();
-    if (cardCache.catalog !== cat) return;
     // Seulement les cartes des titres dont la fiche vient d'arriver (avant : 94 000 cartes recalculées chaque minute,
     // le NAS se figeait quelques secondes à chaque fois pendant les heures de récupération des fiches).
-    const keys = takeEnrichedKeys();
-    if (!keys.size) return;
-    for (const kind of ['movie', 'series'] as Kind[]) {
-      const cards = cardCache.raw.get(kind);
-      if (!cards) continue;
-      let changed = false;
-      const next = cards.slice();
-      for (let i = 0; i < next.length; i++) {
-        if (!keys.has(next[i].key)) continue;
-        const item = cat.byKey.get(next[i].key);
-        if (item) { next[i] = toCard(item); changed = true; }
-      }
-      // Nouveau tableau : les pages d'onglet en cache sont recalculées (regroupement compris).
-      if (changed) { cardCache.raw.set(kind, next); cardCache.cards.set(kind, regroup(next)); }
-    }
+    rafraichirCartesDe(takeEnrichedKeys());
   }, 60000);
 }
 
-/** Prépare les cartes des trois onglets (après une reconstruction du catalogue). */
+/** Prépare les vues des trois onglets (favoris, « Continuer à regarder ») une fois les cartes prêtes. */
 export function warmCards(): void {
-  for (const kind of ['live', 'movie', 'series'] as Kind[]) cardsOf(kind);
+  for (const kind of KINDS) cardsOf(kind);
 }
 
 // ---------------------------------------------------------------------------
@@ -247,28 +325,20 @@ export function cardsOf(kind: Kind): Card[] {
 
 function baseCardsOf(kind: Kind): Card[] {
   const cat = getCatalog();
-  if (!cardCache || cardCache.catalog !== cat) cardCache = { catalog: cat, cards: new Map(), raw: new Map() };
-  let cards = cardCache.cards.get(kind);
-  if (!cards) {
+  if (!cardCache || cardCache.catalog !== cat) poser(cat, new Map());
+  let o = cardCache!.onglets.get(kind);
+  if (!o) {
+    // Pas encore préparées (tests, ou réglage changé à l'instant) : faites d'un bloc.
     const t0 = Date.now();
-    const raw = cat.items.filter((i) => i.kind === kind).map(toCard);
-    cardCache.raw.set(kind, raw);
-    cards = regroup(raw);
-    cardCache.cards.set(kind, cards);
-    log.info(`Cartes ${kind} : ${cards.length} en ${Date.now() - t0} ms`);
+    const g = fabriquer(cat, kind);
+    let r = g.next();
+    while (!r.done) r = g.next();
+    o = r.value;
+    cardCache!.onglets.set(kind, o);
+    regroupements.set(kind, o.reg);
+    log.info(`Cartes ${kind} : ${o.cards.length} en ${Date.now() - t0} ms`);
   }
-  return cards;
-}
-
-// Regroupement par onglet : les groupes de l'autre onglet (films / séries) sont conservés.
-const groupsByKind = new Map<Kind, Map<string, string[]>>();
-function regroup(raw: Card[]): Card[] {
-  if (!raw.length || raw[0].kind === 'live') return raw;
-  const kind = raw[0].kind;
-  groups = groupsByKind.get(kind) ?? new Map();
-  const out = groupCards(raw);
-  groupsByKind.set(kind, groups);
-  return out;
+  return o.cards;
 }
 
 export type SortKey = 'title' | 'year' | 'rating';
