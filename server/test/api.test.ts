@@ -269,3 +269,14 @@ test('test des flux : temps restant estimé et bouton « Arrêter le test » (16
   db.deleteSource(src.id);
   lent.closeAllConnections?.(); lent.close();
 });
+
+test('Paramètres › mémoire tampon des directs : 10 s par défaut, réglable de 0 à 60 s (20/12)', async () => {
+  assert.equal((await call('/api/settings')).data.bufferSec, 10);
+  assert.equal((await call('/api/settings', { method: 'PUT', body: { bufferSec: 25 } })).data.bufferSec, 25);
+  assert.equal((await call('/api/settings')).data.bufferSec, 25);
+  assert.equal((await call('/api/settings', { method: 'PUT', body: { bufferSec: 500 } })).data.bufferSec, 60);
+  assert.equal((await call('/api/settings', { method: 'PUT', body: { bufferSec: -3 } })).data.bufferSec, 0);
+  // Champ vide ou autre réglage seul : la valeur ne bouge pas.
+  assert.equal((await call('/api/settings', { method: 'PUT', body: { bufferSec: '' } })).data.bufferSec, 0);
+  assert.equal((await call('/api/settings', { method: 'PUT', body: { bufferSec: 10, useProxy: true } })).data.bufferSec, 10);
+});

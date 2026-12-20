@@ -1,5 +1,5 @@
 import { api, esc, toast, fmtDate, newNavigation, isAbort } from './api.js';
-import { play, initPlayer } from './player.js';
+import { play, initPlayer, setBufferSec } from './player.js';
 
 const view = document.getElementById('view');
 const searchInput = document.getElementById('search-input');
@@ -707,6 +707,7 @@ async function renderSettings() {
       <div class="field"><label for="test">Tester les flux toutes les (heures, 0 = jamais)</label><input id="test" type="number" min="0" value="${esc(s.autoTestHours)}"></div>
       <label class="check"><input type="checkbox" id="after" ${s.testAfterRefresh ? 'checked' : ''}> Tester les flux d'une source après chaque rafraîchissement manuel</label>
       <h2>Lecture</h2>
+      <div class="field"><label for="buffer">Mémoire tampon des directs (secondes d'avance chargées avant de lancer une chaîne, 0 à 60 ; plus long = moins de coupures, démarrage plus lent)</label><input id="buffer" type="number" min="0" max="60" step="1" value="${esc(s.bufferSec)}"></div>
       <label class="check"><input type="checkbox" id="proxy" ${s.useProxy ? 'checked' : ''}> Faire passer les flux publics par le serveur Vidéoflix (évite les blocages du navigateur)</label>
       <h2>Mise à jour automatique du NAS</h2>
       <p class="muted small">GitHub prépare chaque nouvelle version de Vidéoflix ; le NAS la récupère tout seul (tâche « videoflix-update » planifiée
@@ -727,7 +728,8 @@ async function renderSettings() {
   $('f').onsubmit = async (e) => {
     e.preventDefault();
     try {
-      await api('/api/settings', { method: 'PUT', body: { tmdbKey: $('tmdb').value, autoRefreshHours: Number($('refresh').value), autoTestHours: Number($('test').value), testAfterRefresh: $('after').checked, useProxy: $('proxy').checked, cleGithub: $('ghcr').value } });
+      const r = await api('/api/settings', { method: 'PUT', body: { tmdbKey: $('tmdb').value, autoRefreshHours: Number($('refresh').value), autoTestHours: Number($('test').value), testAfterRefresh: $('after').checked, useProxy: $('proxy').checked, bufferSec: Number($('buffer').value), cleGithub: $('ghcr').value } });
+      setBufferSec(r.bufferSec);
       toast('Paramètres enregistrés');
       render();
     } catch (err) { toast(err.message, true); }
@@ -1005,7 +1007,8 @@ window.addEventListener('touchstart', (e) => {
 let versionChargee = null;
 async function verifierVersion() {
   try {
-    const { version } = await api('/api/settings', { background: true });
+    const { version, bufferSec } = await api('/api/settings', { background: true });
+    setBufferSec(bufferSec);   // mémoire tampon réglée depuis un autre appareil : prise en compte sans recharger
     if (versionChargee === null) versionChargee = version;
     else if (version && version !== versionChargee && document.getElementById('player')?.hidden !== false) location.reload();
   } catch { /* serveur en cours de redémarrage */ }

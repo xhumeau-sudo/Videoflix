@@ -3,8 +3,14 @@ import { api, toast } from './api.js';
 // Lecteur unique : HLS (hls.js), MPEG-TS (mpegts.js) ou fichier direct.
 const el = () => document.getElementById('player');
 const video = () => document.getElementById('video');
-// Mémoire tampon des directs : la lecture démarre quand 10 s d'avance sont chargées.
-const BUFFER_SEC = 10;
+// Mémoire tampon des directs : la lecture démarre quand ce nombre de secondes d'avance est chargé.
+// 10 s par défaut, réglable dans Paramètres › Lecture (demande de Xavier, 20/12).
+let bufferSec = 10;
+/** Durée de la mémoire tampon des directs (secondes, 0 à 60), lue dans les paramètres du serveur. */
+export function setBufferSec(n) {
+  const v = Number(n);
+  if (Number.isFinite(v)) bufferSec = Math.min(60, Math.max(0, Math.round(v)));
+}
 let zapper = null, playSeq = 0;
 // Film ou épisode en cours : { key, kind, title, season, episode } (reprise de lecture, épisode suivant). null pour un direct.
 let media = null;
@@ -39,14 +45,14 @@ function bufferedAhead(v) {
   return 0;
 }
 
-// Attend BUFFER_SEC d'avance (30 s au plus) avant de lancer un direct.
+// Attend bufferSec d'avance avant de lancer un direct (au plus 30 s, ou bufferSec + 20 s si la mémoire tampon est longue).
 function playWhenBuffered(v, entryId) {
   const status = document.getElementById('player-error');
   const started = Date.now();
   const tick = () => {
     if (current?.entryId !== entryId) return;
     const ahead = bufferedAhead(v);
-    if (ahead >= BUFFER_SEC || (Date.now() - started > 30000 && ahead > 0)) {
+    if (ahead >= bufferSec || (Date.now() - started > Math.max(30, bufferSec + 20) * 1000 && ahead > 0)) {
       if (status.dataset.buffering) { status.hidden = true; delete status.dataset.buffering; }
       if (v.buffered.length && v.currentTime < v.buffered.start(0)) v.currentTime = v.buffered.start(0);
       v.play().catch(() => {});
@@ -54,7 +60,7 @@ function playWhenBuffered(v, entryId) {
     }
     if (status.hidden || status.dataset.buffering) {
       status.dataset.buffering = '1';
-      status.textContent = `Mise en mémoire tampon… ${Math.floor(ahead)} / ${BUFFER_SEC} s`;
+      status.textContent = `Mise en mémoire tampon… ${Math.floor(ahead)} / ${bufferSec} s`;
       status.hidden = false;
     }
     bufferTimer = setTimeout(tick, 250);
@@ -91,7 +97,7 @@ function showError(msg, kind = '') {
 function playHls(url) {
   const v = video();
   if (window.Hls && Hls.isSupported()) {
-    hls = new Hls({ enableWorker: true, lowLatencyMode: false, liveSyncDuration: BUFFER_SEC + 4, maxBufferLength: 30,
+    hls = new Hls({ enableWorker: true, lowLatencyMode: false, liveSyncDuration: bufferSec + 4, maxBufferLength: Math.max(30, bufferSec + 20),
       manifestLoadingMaxRetry: 6, levelLoadingMaxRetry: 6, fragLoadingMaxRetry: 6 });
     // Reprise automatique (coupure du fournisseur ou NAS occupé quelques secondes) : on relance le chargement
     // au lieu d'abandonner ; message seulement après 6 essais ratés de suite.
@@ -209,7 +215,7 @@ export async function play(entryId, title, options = {}) {
       if (current?.entryId === entryId && !v.videoWidth) {
         showError('Cette chaîne n\'envoie pas d\'image pour le moment (souci chez le fournisseur). Essayez une autre version depuis la fiche.');
       }
-    }, (BUFFER_SEC + 15) * 1000);
+    }, (bufferSec + 15) * 1000);
   }
 
   if (info.jellyfin) {
