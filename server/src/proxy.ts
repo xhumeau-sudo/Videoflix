@@ -32,6 +32,11 @@ export function setHeaderProvider(id: string, fn: (() => Record<string, string>)
   if (fn) headerProviders.set(id, fn); else headerProviders.delete(id);
 }
 
+/** En-têtes à envoyer au fournisseur pour un groupe de flux (vide si inconnu). */
+export function headersFor(id?: string): Record<string, string> {
+  return id ? headerProviders.get(id)?.() ?? {} : {};
+}
+
 function key(): Buffer { return createHash('sha256').update(getSecret()).digest(); }
 
 function encrypt(text: string): string {
@@ -125,11 +130,6 @@ export async function handleProxy(req: IncomingMessage, res: ServerResponse, tok
     suivi.signal.addEventListener('abort', () => ctrl.abort(), { once: true });
     res.on('close', suivi.fin);
   }
-  const q = new URL(req.url || '/', 'http://localhost').searchParams;
-  if (q.get('f') === 'mp4') {
-    remuxFilm(req, res, decoded.u, headers, Number(q.get('t')) || 0, (stop) => { couperFf = stop; }, () => finSuivi?.());
-    return;
-  }
   let upstream: Response;
   try {
     upstream = await fetchWithTimeout(decoded.u, { headers, signal: ctrl.signal, timeoutMs: 30000 });
@@ -217,7 +217,8 @@ export async function handleRemux(req: IncomingMessage, res: ServerResponse, tok
   couperFf = stop;
   req.on('close', stop);
   ff.on('error', (err) => { log.warn('ffmpeg indisponible', String(err)); if (!res.headersSent) res.writeHead(500).end('Conversion impossible'); stop(); });
-  ff.stderr.on('data', (d) => log.warn('ffmpeg :', String(d).trim().slice(0, 300)));
+  // Les messages d'ffmpeg peuvent contenir l'adresse du flux (identifiants du portail) : adresses retirées.
+  ff.stderr.on('data', (d) => log.warn('ffmpeg :', String(d).replace(/[a-z]+:\/\/\S+/gi, '[adresse]').trim().slice(0, 300)));
   ff.on('close', () => { stop(); res.end(); });
   const input = Readable.fromWeb(upstream.body as any);
   input.on('error', () => ff.stdin.destroy());

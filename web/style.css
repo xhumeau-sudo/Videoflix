@@ -139,6 +139,18 @@ dialog h2 { margin-top: 0; }
   .player-info { flex: 1 1 100%; }
   .player-bar .actions { width: 100%; justify-content: flex-end; }
 }
+/* Cast vers la TV : la vidéo du téléphone laisse la place à la télécommande. */
+#player-cast { display: inline-flex; align-items: center; gap: 6px; }
+#player-cast[hidden] { display: none; }
+#player-cast.on { border-color: var(--accent, #e8b04a); color: var(--accent, #e8b04a); }
+#player.casting video { display: none; }
+#player-cast-panel { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: #fff; text-align: center; padding: 20px; }
+#player-cast-panel[hidden] { display: none; }
+#player-cast-panel .actions { display: flex; gap: 10px; justify-content: center; }
+#player-cast-panel .btn { min-width: 84px; }
+#cast-where { font-size: 18px; margin: 0; }
+#cast-state { margin: 0; min-height: 1.2em; }
+#player.casting #player-error { top: auto; bottom: 22%; }
 #player-origin { overflow-wrap: anywhere; user-select: all; }
 .origin { overflow-wrap: anywhere; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: var(--muted); user-select: all; }
 
@@ -190,3 +202,20 @@ dialog h2 { margin-top: 0; }
 #mag-btn { white-space: nowrap; }
 #mag-btn.mag-on { color: var(--ok); border-color: var(--ok); }
 #mag-btn.mag-warn { color: var(--danger); border-color: var(--danger); }
+/* Reprise de lecture : avancement sur les cartes et les épisodes, épisode suivant */
+.card .vu { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(0,0,0,.55); }
+.card .vu span { display: block; height: 100%; background: var(--accent); }
+.episode .vu { height: 3px; background: var(--panel2); border-radius: 2px; overflow: hidden; max-width: 220px; margin-top: 6px; }
+.episode .vu span { display: block; height: 100%; background: var(--accent); }
+#player-next { position: absolute; right: 16px; bottom: 80px; max-width: min(520px, calc(100% - 32px)); display: grid; gap: 10px; padding: 14px 16px; border-radius: 12px; background: rgba(14,15,19,.92); color: #fff; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+#player-next[hidden] { display: none; }
+.continuer h2 { font-size: 1rem; margin: 4px 0 8px; }
+.continuer .strip { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 10px; scroll-snap-type: x proximity; }
+.continuer .strip .card { flex: 0 0 120px; scroll-snap-align: start; }
+/* TV (appli Android TV) : focus très visible pour la télécommande, textes un peu plus grands */
+html.tv { font-size: 18px; }
+html.tv :focus { outline: 3px solid var(--accent); outline-offset: 3px; }
+html.tv .card:focus { outline: none; }
+html.tv .card:focus .art { outline: 4px solid var(--accent); outline-offset: 2px; transform: scale(1.04); transition: transform .12s; }
+html.tv .card:focus .card-title { color: var(--accent); }
+html.tv #video:focus { outline: none; }
