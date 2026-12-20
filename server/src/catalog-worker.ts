@@ -11,6 +11,6 @@ db.openDbReadOnly(workerData.file);
 const t0 = Date.now();
 const entries = db.listEnabledEntries();
 const t1 = Date.now();
-const sources = db.listSources().filter((s) => s.enabled).map((s) => ({ id: s.id, name: s.name, type: s.type }));
+const sources = db.listSources({ comptes: false }).filter((s) => s.enabled).map((s) => ({ id: s.id, name: s.name, type: s.type }));
 const items = buildCatalog(entries, sources, db.allStreamChoices());
 parentPort!.postMessage({ items, entries: entries.length, readMs: t1 - t0, buildMs: Date.now() - t1 });

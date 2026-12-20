@@ -250,7 +250,13 @@ async function renderSteps(kind, query) {
   if (cached) draw(cached);
   else if (keepScrollPage(kind)) view.querySelector('.more-btn')?.replaceWith(Object.assign(document.createElement('span'), { className: 'muted', textContent: 'Chargement…' }));
   else view.innerHTML = `<p class="muted">Chargement…</p>`;
-  const data = await api(url);
+  // Juste après un redémarrage du serveur, le catalogue se prépare (jusqu'à une minute sur le NAS) : on le dit.
+  const lent = setTimeout(() => {
+    const p = view.querySelector('p.muted');
+    if (p && p.textContent === 'Chargement…') p.textContent = 'Vidéoflix vient de redémarrer : le catalogue se prépare, encore quelques secondes…';
+  }, 5000);
+  let data;
+  try { data = await api(url); } finally { clearTimeout(lent); }
   if (location.hash.replace(/^#\/?/, '').split('?')[0] !== KIND_TAB[kind]) return;
   if (JSON.stringify(data).length < 400000) saveTabCache(url, data);
   if (!cached || JSON.stringify(cached) !== JSON.stringify(data)) draw(data);

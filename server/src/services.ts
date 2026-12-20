@@ -42,7 +42,7 @@ export function forgetSource(id: number): void {
 
 /** Déclare les secrets des sources au démarrage (pour masquer les journaux). */
 export function registerSourceSecrets(): void {
-  for (const s of db.listSources()) {
+  for (const s of db.listSources({ comptes: false })) {
     if (s.type === 'mag') { registerSecret(s.config.portal); registerSecret(s.config.mac); }
     if (s.type === 'jellyfin') registerSecret(s.config.apiKey);
   }
@@ -175,7 +175,7 @@ export function updateState(): UpdateState { return update; }
 export function updateAll(): UpdateState {
   if (update.running) return update;
   // Émulateur MAG arrêté : le portail n'est pas interrogé (la liste en cache reste affichée).
-  const sources = db.listSources().filter((s) => s.enabled && (s.type !== 'mag' || emulateurActif()));
+  const sources = db.listSources({ comptes: false }).filter((s) => s.enabled && (s.type !== 'mag' || emulateurActif()));
   const state: UpdateState = {
     running: true, startedAt: new Date().toISOString(), finishedAt: null,
     sources: sources.map((s) => ({ id: s.id, name: s.name, state: 'en cours' })), added: { live: 0, movie: 0, series: 0 }, removed: 0,
@@ -212,12 +212,32 @@ export function setOnUpdated(fn: () => void): void { onUpdated = fn; }
 // ---------------------------------------------------------------------------
 // Catalogue fusionné (mis en cache, reconstruit après chaque changement)
 // ---------------------------------------------------------------------------
-let catalog: { items: Item[]; byKey: Map<string, Item> } | null = null;
+type Catalog = { items: Item[]; byKey: Map<string, Item> };
+let catalog: Catalog | null = null;
 
 let rebuildTimer: ReturnType<typeof setTimeout> | null = null;
-let onRebuilt: (() => void) | null = null;
-/** Appelé après chaque reconstruction en tâche de fond (pour préparer les cartes). */
-export function setOnCatalogRebuilt(fn: () => void): void { onRebuilt = fn; }
+let onRebuilt: ((next: Catalog) => Promise<void> | void) | null = null;
+let afterSwap: (() => void) | null = null;
+/**
+ * `prepare` : appelé avec le nouveau catalogue avant qu'il ne soit servi (cartes préparées en tâche de fond) ;
+ * `done` : juste après qu'il est servi.
+ */
+export function setOnCatalogRebuilt(prepare: (next: Catalog) => Promise<void> | void, done?: () => void): void { onRebuilt = prepare; afterSwap = done ?? null; }
+
+/**
+ * Démarrage : le catalogue est préparé dans un fil à part (avant : 40 s de lecture et de regroupement puis 15 s de cartes
+ * sur le fil principal, le serveur ne répondait plus pendant une minute et gardait 1,1 Go de mémoire ensuite).
+ */
+let premier: Promise<void> | null = null;
+export function startCatalog(): Promise<void> {
+  if (!premier) {
+    premier = new Promise((r) => waiters.push(r));
+    rebuildInWorker();
+  }
+  return premier;
+}
+/** Catalogue pas encore prêt après le démarrage : promesse à attendre, sinon null. */
+export function catalogPending(): Promise<void> | null { return catalog ? null : premier; }
 
 /**
  * Catalogue à refaire. Par défaut tout de suite (action de l'utilisateur) ; en tâche de fond
@@ -242,7 +262,7 @@ export function catalogReady(): Promise<void> {
 function wakeWaiters(): void { if (!workerRunning && !rebuildTimer) for (const r of waiters.splice(0)) r(); }
 function rebuildInWorker(): void {
   if (db.dbFile === ':memory:') {   // tests : base en mémoire, pas de fil possible
-    catalog = null; getCatalog(); onRebuilt?.(); wakeWaiters(); return;
+    catalog = null; getCatalog(); afterSwap?.(); wakeWaiters(); return;
   }
   if (workerRunning) { workerAgain = true; return; }
   workerRunning = true;
@@ -252,14 +272,24 @@ function rebuildInWorker(): void {
     workerRunning = false;
     if (workerAgain) { workerAgain = false; rebuildInWorker(); } else wakeWaiters();
   };
+  let recu = false;
   w.once('message', (m: { items: Item[]; entries: number; readMs: number; buildMs: number }) => {
+    recu = true;
     const t1 = Date.now();
-    catalog = { items: m.items, byKey: new Map(m.items.map((i) => [i.key, i])) };
+    const next: Catalog = { items: m.items, byKey: new Map(m.items.map((i) => [i.key, i])) };
     log.info(`Catalogue (fil à part) : ${m.entries} entrées lues en ${m.readMs} ms, ${m.items.length} titres en ${m.buildMs} ms, reçu en ${Date.now() - t1} ms, total ${Date.now() - t0} ms`);
-    try { onRebuilt?.(); } catch (err) { log.warn('Cartes :', String(err)); }
+    // L'ancien catalogue (et ses cartes) reste servi pendant que les cartes du nouveau se préparent.
+    void Promise.resolve().then(() => onRebuilt?.(next)).catch((err) => log.warn('Cartes :', String(err))).then(() => {
+      catalog = next;
+      try { afterSwap?.(); } catch (err) { log.warn('Cartes :', String(err)); }
+      done();
+    });
   });
-  w.once('error', (err) => { log.warn('Catalogue (fil à part) :', String(err)); catalog = null; done(); });
-  w.once('exit', () => { if (workerRunning) done(); });
+  w.once('error', (err) => {
+    log.warn('Catalogue (fil à part) :', String(err));
+    if (!recu) { if (!catalog) getCatalog(); done(); }   // repli : construit ici plutôt que de rester sans catalogue
+  });
+  w.once('exit', () => { if (workerRunning && !recu) done(); });
 }
 
 export function getCatalog(): { items: Item[]; byKey: Map<string, Item> } {
@@ -267,7 +297,7 @@ export function getCatalog(): { items: Item[]; byKey: Map<string, Item> } {
     const t0 = Date.now();
     const entries = db.listEnabledEntries();
     const t1 = Date.now();
-    const sources = db.listSources().filter((s) => s.enabled).map((s) => ({ id: s.id, name: s.name, type: s.type }));
+    const sources = db.listSources({ comptes: false }).filter((s) => s.enabled).map((s) => ({ id: s.id, name: s.name, type: s.type }));
     const items = buildCatalog(entries, sources, db.allStreamChoices());
     catalog = { items, byKey: new Map(items.map((i) => [i.key, i])) };
     log.info(`Catalogue : ${entries.length} entrées lues en ${t1 - t0} ms, ${items.length} titres en ${Date.now() - t1} ms`);
@@ -330,7 +360,7 @@ const pendingTests = new Set<number>();
 export async function testStreams(opts: { sourceId?: number; concurrency?: number } = {}): Promise<void> {
   // Un test déjà en cours : la source attend son tour au lieu d'être oubliée.
   if (testState.running) { if (opts.sourceId) pendingTests.add(opts.sourceId); return; }
-  const sources = new Map(db.listSources().map((s) => [s.id, s]));
+  const sources = new Map(db.listSources({ comptes: false }).map((s) => [s.id, s]));
   const entries = db.listEnabledEntries().filter((e) => {
     const s = sources.get(e.sourceId);
     if (!s || s.type === 'jellyfin' || s.type === 'mag') return false;
