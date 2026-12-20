@@ -543,7 +543,7 @@ route('POST', '/api/mag/emulateur', async ({ body }) => {
   const controle = typeof b.controle === 'boolean' ? b.controle : undefined;
   if (b.actif === true) await activerEmulateur({ controle });
   else if (b.actif === false) await arreterEmulateur();
-  else if (controle !== undefined) { setControle(controle); if (controle && emulateurActif()) await controlerPrise(); }
+  else if (controle !== undefined) { setControle(controle); if (controle && emulateurActif()) await controlerPrise(false, 'bouton'); }
   return etatMag();
 });
 // Le lecteur joue un flux du portail (pas en pause) : repousse l'arrêt automatique de l'émulateur.
