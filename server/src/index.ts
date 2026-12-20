@@ -576,6 +576,7 @@ function publicSettings() {
     autoRefreshHours: db.getSetting('autoRefreshHours', 12),
     testAfterRefresh: db.getSetting('testAfterRefresh', true),
     useProxy: db.getSetting('useProxy', true),
+    tamponSec: Number(db.getSetting('tamponSec', 10)),
     tvContinent: String(db.getSetting('tvContinent', '') || ''),
     tvCountry: String(db.getSetting('tvCountry', '') || ''),
     majAuto: etatMaj(),
@@ -601,6 +602,7 @@ route('POST', '/api/mag/lecture', () => { signalerLecture(); return { ok: true }
 route('PUT', '/api/settings', async ({ body }) => {
   const b = await body();
   if (typeof b.tmdbKey === 'string' && !b.tmdbKey.startsWith('••••')) { db.setSetting('tmdbKey', b.tmdbKey.trim()); rafraichirCartes(); }
+  if (b.tamponSec !== undefined) db.setSetting('tamponSec', Math.min(60, Math.max(0, Math.round(Number(b.tamponSec) || 0))));
   if (b.autoTestHours !== undefined) db.setSetting('autoTestHours', Math.max(0, Number(b.autoTestHours) || 0));
   if (b.autoRefreshHours !== undefined) db.setSetting('autoRefreshHours', Math.max(0, Number(b.autoRefreshHours) || 0));
   if (b.testAfterRefresh !== undefined) db.setSetting('testAfterRefresh', !!b.testAfterRefresh);
