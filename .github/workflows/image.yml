@@ -7,6 +7,9 @@ on:
   push:
     branches: [main]
     paths: ["server/**", "web/**", "package.json", "package-lock.json", "Dockerfile", ".github/workflows/image.yml"]
+  # PR : tests et construction seulement (rien n'est publié).
+  pull_request:
+    paths: ["server/**", "web/**", "package.json", "package-lock.json", "Dockerfile", ".github/workflows/image.yml"]
   workflow_dispatch:
 
 permissions:
@@ -28,6 +31,7 @@ jobs:
       - uses: docker/setup-buildx-action@v3
 
       - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -38,7 +42,7 @@ jobs:
         with:
           context: .
           platforms: linux/amd64
-          push: true
+          push: ${{ github.event_name != 'pull_request' }}
           tags: |
             ghcr.io/xhumeau-sudo/videoflix:latest
             ghcr.io/xhumeau-sudo/videoflix:${{ github.sha }}
