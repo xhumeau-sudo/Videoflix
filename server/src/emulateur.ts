@@ -26,8 +26,6 @@ export class MagStoppedError extends Error {
 
 export const PRISE_INTERVALLE_MS = 30_000;
 export const INACTIVITE_MS = 30 * 60_000;
-/** Au-delà de cette puissance (W), la prise est allumée quel que soit son « on » (box éteinte : 0 W). */
-export const PRISE_SEUIL_W = 2;
 const PRISE_DEFAUT = { url: 'http://192.168.1.49:8080', id: 'prise-box' };
 
 let ctrl = new AbortController();
@@ -170,10 +168,12 @@ export interface EtatPrise {
   allumee: boolean | null;
   /** Dernier ordre d'arrêt accepté (la prise était allumée). */
   derniereExtinction: string | null;
-  /** Puissance lue (W) au dernier contrôle, si la prise la donne. */
+  /** Puissance lue (W) au dernier contrôle, si la prise la donne (en retard d'environ 20 s sur le relais). */
   puissanceW: number | null;
+  /** 20 derniers contrôles (le plus récent en premier) : pour comprendre un essai raté. */
+  historique: { a: string; origine: 'activation' | 'minuterie' | 'bouton'; on: boolean | null; w: number | null; action: string }[];
 }
-const prise: EtatPrise = { dernierEnvoi: null, dernierSucces: null, derniereErreur: null, echecsDeSuite: 0, allumee: null, derniereExtinction: null, puissanceW: null };
+const prise: EtatPrise = { dernierEnvoi: null, dernierSucces: null, derniereErreur: null, echecsDeSuite: 0, allumee: null, derniereExtinction: null, puissanceW: null, historique: [] };
 let minuterie: ReturnType<typeof setInterval> | null = null;
 let controleEnCours: Promise<boolean> | null = null;
 
@@ -208,15 +208,24 @@ async function appelMaison(r: { url: string; id: string; cle: string }, suffixe:
  * Lit l'état de la prise ; si elle est allumée, envoie un ordre d'arrêt. Renvoie true si tout s'est bien passé.
  * d'emblee = true (activation) : ordre d'arrêt envoyé directement, sans lire l'état.
  */
-export function controlerPrise(dEmblee = false): Promise<boolean> {
+export function controlerPrise(dEmblee = false, origine: Origine = dEmblee ? 'activation' : 'minuterie'): Promise<boolean> {
   // Un contrôle à la fois (activation et minuterie peuvent tomber ensemble).
-  if (!controleEnCours) controleEnCours = controler(dEmblee).finally(() => { controleEnCours = null; });
+  if (!controleEnCours) controleEnCours = controler(dEmblee, origine).finally(() => { controleEnCours = null; });
   return controleEnCours;
 }
 
-async function controler(dEmblee: boolean): Promise<boolean> {
+type Origine = 'activation' | 'minuterie' | 'bouton';
+function noter(origine: Origine, on: boolean | null, w: number | null, action: string): void {
+  prise.historique.unshift({ a: new Date().toISOString(), origine, on, w, action });
+  prise.historique.length = Math.min(prise.historique.length, 20);
+  log.info(`Prise Box Maroc (${origine}) : on=${on} ${w ?? '?'} W → ${action}`);
+}
+
+async function controler(dEmblee: boolean, origine: Origine): Promise<boolean> {
   const r = priseReglages();
   prise.dernierEnvoi = new Date().toISOString();
+  let lu: boolean | null = null;
+  let w: number | null = null;
   if (!r.cle) {
     prise.derniereErreur = 'clé de Maison Plaisir non renseignée';
     prise.echecsDeSuite++;
@@ -228,14 +237,11 @@ async function controler(dEmblee: boolean): Promise<boolean> {
       // Maison Plaisir lit la prise au moment de l'appel : { online, on, power_w, … } ; hors ligne : online false, sans « on ».
       const etat = await appelMaison(r, '/etat', 'GET');
       if (etat?.online === false) throw new Error('prise hors ligne pour Maison Plaisir');
-      const w = typeof etat?.power_w === 'number' ? etat.power_w : null;
-      // Une prise Tuya 3.5 répond parfois sans son interrupteur (« on » faux ou absent) alors que la box consomme :
-      // essai du 20/12, « on » false avec 7,7 W, prise jamais éteinte. Des watts mesurés veulent dire allumée.
-      const consomme = w != null && w >= PRISE_SEUIL_W;
-      if (typeof etat?.on !== 'boolean' && !consomme) throw new Error('état de la prise illisible (réponse sans « on »)');
-      allumee = etat?.on === true || consomme;
-      if (consomme && etat?.on !== true) log.warn(`Prise Box Maroc : « on » ${JSON.stringify(etat?.on)} mais ${w} W mesurés : considérée allumée`);
-      prise.puissanceW = w;
+      // « on » est l'état réel du relais (allinone, preuve NAS du 20/12 22 h 01) ; les watts retardent d'environ 20 s
+      // sur un allumage ou une extinction : ils sont affichés, jamais utilisés pour décider.
+      if (typeof etat?.on !== 'boolean') throw new Error('état de la prise illisible (réponse sans « on »)');
+      allumee = lu = etat.on;
+      w = prise.puissanceW = typeof etat.power_w === 'number' ? etat.power_w : null;
     }
     if (dEmblee) prise.puissanceW = null;
     prise.allumee = allumee;
@@ -244,8 +250,8 @@ async function controler(dEmblee: boolean): Promise<boolean> {
       prise.allumee = typeof apres?.on === 'boolean' ? apres.on : false;
       prise.derniereExtinction = new Date().toISOString();
       prise.puissanceW = null;              // mesure d'avant l'arrêt : plus à jour
-      if (!dEmblee) log.info('Prise Box Maroc allumée : ordre d\'arrêt envoyé');
     }
+    noter(origine, lu, w, allumee ? 'ordre d\'arrêt accepté' : 'rien à faire');
     prise.dernierSucces = prise.dernierEnvoi;
     prise.derniereErreur = null;
     if (prise.echecsDeSuite) log.info('Prise Box Maroc : de nouveau joignable');
@@ -256,6 +262,7 @@ async function controler(dEmblee: boolean): Promise<boolean> {
     prise.puissanceW = null;
     prise.derniereErreur = err instanceof Error ? err.message : String(err);
     prise.echecsDeSuite++;
+    noter(origine, lu, w, `erreur : ${prise.derniereErreur}`);
     if (prise.echecsDeSuite === 1 || prise.echecsDeSuite % 10 === 0) log.warn(`Prise Box Maroc : contrôle impossible (${prise.echecsDeSuite} de suite) :`, prise.derniereErreur);
     return false;
   }

@@ -187,9 +187,9 @@ test('sans contrôle : ordre d\'arrêt à l\'activation seulement ; contrôle re
   await arreterEmulateur();
 });
 
-test('« on » faux ou absent mais des watts mesurés : prise considérée allumée et éteinte (essai du 20/12)', async () => {
+test('seul « on » décide : watts en retard sur le relais ignorés ; historique des contrôles gardé', async () => {
   const recus: string[] = [];
-  let corps: any = { id: 'prise-box', online: true, on: false, power_w: 7.7, current_ma: 60, voltage_v: 233 };
+  let corps: any = { id: 'prise-box', online: true, on: false, power_w: 7.7 };   // vient d'être éteinte : watts pas à jour
   const maison = await listen(createServer((req, res) => {
     recus.push(`${req.method} ${req.url}`);
     const r = req.method === 'POST' ? { id: 'prise-box', on: false, online: true } : corps;
@@ -199,17 +199,21 @@ test('« on » faux ou absent mais des watts mesurés : prise considérée allum
   await activerEmulateur({ controle: true });
   recus.length = 0;
   assert.equal(await controlerPrise(), true);
-  assert.deepEqual(recus, ['GET /api/ext/prises/prise-box/etat', 'POST /api/ext/prises/prise-box/eteindre']);
+  assert.deepEqual(recus, ['GET /api/ext/prises/prise-box/etat'], 'on false : rien envoyé malgré 7,7 W');
 
   recus.length = 0;
-  corps = { id: 'prise-box', online: true, power_w: 7.7 };               // interrupteur absent de la réponse
+  corps = { id: 'prise-box', online: true, on: true, power_w: 0 };            // vient d'être allumée : 0 W pas à jour
   assert.equal(await controlerPrise(), true);
   assert.deepEqual(recus, ['GET /api/ext/prises/prise-box/etat', 'POST /api/ext/prises/prise-box/eteindre']);
 
   recus.length = 0;
-  corps = { id: 'prise-box', online: true, on: false, power_w: 0.4 };    // vraiment éteinte : rien n'est envoyé
-  assert.equal(await controlerPrise(), true);
+  corps = { id: 'prise-box', online: true, power_w: 7.7 };                    // sans « on » : illisible
+  assert.equal(await controlerPrise(), false);
   assert.deepEqual(recus, ['GET /api/ext/prises/prise-box/etat']);
+
+  const h = etatEmulateur().prise.historique;
+  assert.deepEqual(h.slice(0, 4).map((x) => [x.origine, x.on, x.action.split(' ')[0]]),
+    [['minuterie', null, 'erreur'], ['minuterie', true, 'ordre'], ['minuterie', false, 'rien'], ['activation', null, 'ordre']]);
   await arreterEmulateur();
 });
 

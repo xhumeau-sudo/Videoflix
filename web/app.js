@@ -822,7 +822,9 @@ function magStatus(e) {
       : p.derniereErreur ? `<span class="bad">Prise Box Maroc : état NON lu (${esc(p.derniereErreur)}) — ${p.echecsDeSuite} échec(s) de suite, dernier essai à ${heure(p.dernierEnvoi)}.</span>`
       : `<span class="ok">Prise Box Maroc : ${p.allumee ? 'allumée' : 'éteinte'}${p.puissanceW != null ? ` (${String(p.puissanceW).replace('.', ',')} W)` : ''} à ${heure(p.dernierSucces)}, état relu toutes les 30 s.${p.derniereExtinction ? ` Dernière extinction par Vidéoflix à ${heure(p.derniereExtinction)}.` : ''}</span>`;
     const auto = e.arretAutoDansSec != null ? ` Arrêt automatique dans ${Math.ceil(e.arretAutoDansSec / 60)} min sans activité.` : '';
-    return `<p><strong class="ok">● Émulateur actif</strong> — ${e.lecturesEnCours} lecture(s) en cours.${auto}</p><p>${prise}</p>`;
+    const h = (p.historique || []).slice(0, 10).map((x) => `<li>${heure(x.a)} · ${esc(x.origine)} · ${x.on == null ? '—' : x.on ? 'allumée' : 'éteinte'}${x.w != null ? ` (${String(x.w).replace('.', ',')} W)` : ''} → ${esc(x.action)}</li>`).join('');
+    const hist = h ? `<details><summary class="small">Derniers contrôles de la prise</summary><ul class="small muted">${h}</ul></details>` : '';
+    return `<p><strong class="ok">● Émulateur actif</strong> — ${e.lecturesEnCours} lecture(s) en cours.${auto}</p><p>${prise}</p>${hist}`;
   }
   const coupe = e.coupe
     ? `<strong class="ok">● Émulateur arrêté — coupure vérifiée : 0 connexion au portail, 0 lecture.</strong>`
