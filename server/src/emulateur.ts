@@ -9,7 +9,7 @@ import { log, registerSecret } from './log.ts';
  * - Arrêté (par défaut) : AUCUNE requête ne part vers le portail. Chaque appel du client MAG et chaque lecture relayée
  *   passe par ce module, qui refuse ; à l'arrêt, les requêtes en cours sont interrompues et les lectures coupées
  *   (relais fermé, ffmpeg tué). L'état confirme qu'il ne reste aucune connexion.
- * - Actif : toutes les 30 s, l'état de la prise « Box Maroc » est lu par Maison Plaisir (GET /api/ext/prises/<id>,
+ * - Actif : toutes les 30 s, l'état de la prise « Box Maroc » est lu par Maison Plaisir (GET /api/ext/prises/<id>/etat,
  *   clé de service). Allumée : un ordre d'arrêt part (POST /api/ext/prises/<id>/eteindre). Éteinte : rien n'est
  *   envoyé. À l'activation (et au redémarrage du serveur émulateur actif), l'ordre d'arrêt part d'emblée, sans lire
  *   l'état d'abord (demande de Xavier, 20/12). Le contrôle toutes les 30 s se choisit à chaque activation (réglage
@@ -168,8 +168,10 @@ export interface EtatPrise {
   allumee: boolean | null;
   /** Dernier ordre d'arrêt accepté (la prise était allumée). */
   derniereExtinction: string | null;
+  /** Puissance lue (W) au dernier contrôle, si la prise la donne. */
+  puissanceW: number | null;
 }
-const prise: EtatPrise = { dernierEnvoi: null, dernierSucces: null, derniereErreur: null, echecsDeSuite: 0, allumee: null, derniereExtinction: null };
+const prise: EtatPrise = { dernierEnvoi: null, dernierSucces: null, derniereErreur: null, echecsDeSuite: 0, allumee: null, derniereExtinction: null, puissanceW: null };
 let minuterie: ReturnType<typeof setInterval> | null = null;
 let controleEnCours: Promise<boolean> | null = null;
 
@@ -221,16 +223,20 @@ async function controler(dEmblee: boolean): Promise<boolean> {
   try {
     let allumee = true;
     if (!dEmblee) {
-      const etat = await appelMaison(r, '', 'GET');
+      // Maison Plaisir lit la prise au moment de l'appel : { online, on, power_w, … } ; hors ligne : online false, sans « on ».
+      const etat = await appelMaison(r, '/etat', 'GET');
+      if (etat?.online === false) throw new Error('prise hors ligne pour Maison Plaisir');
       if (typeof etat?.on !== 'boolean') throw new Error('état de la prise illisible (réponse sans « on »)');
-      if (etat.online === false) throw new Error('prise hors ligne pour Maison Plaisir');
       allumee = etat.on;
+      prise.puissanceW = typeof etat.power_w === 'number' ? etat.power_w : null;
     }
+    if (dEmblee) prise.puissanceW = null;
     prise.allumee = allumee;
     if (allumee) {
       const apres = await appelMaison(r, '/eteindre', 'POST');
       prise.allumee = typeof apres?.on === 'boolean' ? apres.on : false;
       prise.derniereExtinction = new Date().toISOString();
+      prise.puissanceW = null;              // mesure d'avant l'arrêt : plus à jour
       if (!dEmblee) log.info('Prise Box Maroc allumée : ordre d\'arrêt envoyé');
     }
     prise.dernierSucces = prise.dernierEnvoi;
@@ -240,6 +246,7 @@ async function controler(dEmblee: boolean): Promise<boolean> {
     return true;
   } catch (err) {
     prise.allumee = null;
+    prise.puissanceW = null;
     prise.derniereErreur = err instanceof Error ? err.message : String(err);
     prise.echecsDeSuite++;
     if (prise.echecsDeSuite === 1 || prise.echecsDeSuite % 10 === 0) log.warn(`Prise Box Maroc : contrôle impossible (${prise.echecsDeSuite} de suite) :`, prise.derniereErreur);

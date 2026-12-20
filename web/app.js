@@ -820,7 +820,7 @@ function magStatus(e) {
     const prise = !p.configuree ? '<span class="bad">Prise Box Maroc : clé de Maison Plaisir non renseignée, aucun ordre d\'arrêt envoyé.</span>'
       : !e.controle ? `<span>Prise Box Maroc : ordre d'arrêt envoyé à l'activation${p.derniereExtinction ? ` (accepté à ${heure(p.derniereExtinction)})` : p.derniereErreur ? ` mais NON accepté (${esc(p.derniereErreur)})` : ''}. Contrôle toutes les 30 s non lancé.</span>`
       : p.derniereErreur ? `<span class="bad">Prise Box Maroc : état NON lu (${esc(p.derniereErreur)}) — ${p.echecsDeSuite} échec(s) de suite, dernier essai à ${heure(p.dernierEnvoi)}.</span>`
-      : `<span class="ok">Prise Box Maroc : ${p.allumee ? 'allumée' : 'éteinte'} à ${heure(p.dernierSucces)}, état relu toutes les 30 s.${p.derniereExtinction ? ` Dernière extinction par Vidéoflix à ${heure(p.derniereExtinction)}.` : ''}</span>`;
+      : `<span class="ok">Prise Box Maroc : ${p.allumee ? 'allumée' : 'éteinte'}${p.puissanceW != null ? ` (${String(p.puissanceW).replace('.', ',')} W)` : ''} à ${heure(p.dernierSucces)}, état relu toutes les 30 s.${p.derniereExtinction ? ` Dernière extinction par Vidéoflix à ${heure(p.derniereExtinction)}.` : ''}</span>`;
     const auto = e.arretAutoDansSec != null ? ` Arrêt automatique dans ${Math.ceil(e.arretAutoDansSec / 60)} min sans activité.` : '';
     return `<p><strong class="ok">● Émulateur actif</strong> — ${e.lecturesEnCours} lecture(s) en cours.${auto}</p><p>${prise}</p>`;
   }
