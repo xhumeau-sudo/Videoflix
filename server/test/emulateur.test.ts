@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { openDb, setSetting } from '../src/db.ts';
 import { MagClient } from '../src/sources/mag.ts';
 import { proxyUrl, remuxUrl, handleProxy, handleRemux, hasFfmpeg } from '../src/proxy.ts';
-import { activerEmulateur, arreterEmulateur, etatEmulateur, MagStoppedError, setPriseReglages, stopPrise, controlerPrise, verifierInactivite, suivreFlux, signalerLecture, INACTIVITE_MS } from '../src/emulateur.ts';
+import { activerEmulateur, arreterEmulateur, etatEmulateur, MagStoppedError, setPriseReglages, stopPrise, controlerPrise, tourPrise, verifierInactivite, suivreFlux, signalerLecture, INACTIVITE_MS } from '../src/emulateur.ts';
 
 // Interrupteur de l'émulateur MAG (16/12) : arrêté, plus AUCUNE requête vers le portail et les lectures en cours
 // sont coupées ; actif, un ordre d'arrêt part vers la prise Box Maroc (Maison Plaisir) dès l'activation puis toutes les 30 s.
@@ -161,6 +161,28 @@ test('toutes les 30 s : état lu, ordre d\'arrêt seulement si la prise est allu
   assert.deepEqual(recus, ['GET /api/ext/prises/prise-box clé', 'POST /api/ext/prises/prise-box/eteindre clé']);
   assert.equal(etatEmulateur().prise.allumee, false);
   assert.ok(etatEmulateur().prise.derniereExtinction);
+  await arreterEmulateur();
+});
+
+test('sans contrôle : ordre d\'arrêt à l\'activation seulement ; contrôle relancé ensuite à la demande', async () => {
+  const recus: string[] = [];
+  const maison = await listen(createServer((req, res) => {
+    recus.push(`${req.method} ${req.url}`);
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id: 'prise-box', on: true, online: true }));
+  }));
+  setPriseReglages({ url: maison, id: 'prise-box', cle: 'k'.repeat(40) });
+  const etat = await activerEmulateur({ controle: false });
+  assert.equal(etat.controle, false);
+  assert.deepEqual(recus, ['POST /api/ext/prises/prise-box/eteindre']);
+  await tourPrise();
+  assert.deepEqual(recus, ['POST /api/ext/prises/prise-box/eteindre'], 'aucune lecture sans contrôle');
+  await arreterEmulateur();
+
+  recus.length = 0;
+  await activerEmulateur({ controle: true });
+  await tourPrise();
+  assert.deepEqual(recus, ['POST /api/ext/prises/prise-box/eteindre', 'GET /api/ext/prises/prise-box', 'POST /api/ext/prises/prise-box/eteindre']);
+  assert.equal(etatEmulateur().controle, true);
   await arreterEmulateur();
 });
 

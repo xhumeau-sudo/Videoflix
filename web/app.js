@@ -818,6 +818,7 @@ function magStatus(e) {
   if (e.actif) {
     const p = e.prise;
     const prise = !p.configuree ? '<span class="bad">Prise Box Maroc : clé de Maison Plaisir non renseignée, aucun ordre d\'arrêt envoyé.</span>'
+      : !e.controle ? `<span>Prise Box Maroc : ordre d'arrêt envoyé à l'activation${p.derniereExtinction ? ` (accepté à ${heure(p.derniereExtinction)})` : p.derniereErreur ? ` mais NON accepté (${esc(p.derniereErreur)})` : ''}. Contrôle toutes les 30 s non lancé.</span>`
       : p.derniereErreur ? `<span class="bad">Prise Box Maroc : état NON lu (${esc(p.derniereErreur)}) — ${p.echecsDeSuite} échec(s) de suite, dernier essai à ${heure(p.dernierEnvoi)}.</span>`
       : `<span class="ok">Prise Box Maroc : ${p.allumee ? 'allumée' : 'éteinte'} à ${heure(p.dernierSucces)}, état relu toutes les 30 s.${p.derniereExtinction ? ` Dernière extinction par Vidéoflix à ${heure(p.derniereExtinction)}.` : ''}</span>`;
     const auto = e.arretAutoDansSec != null ? ` Arrêt automatique dans ${Math.ceil(e.arretAutoDansSec / 60)} min sans activité.` : '';
@@ -884,11 +885,12 @@ async function renderAdultesPanel(el) {
 async function renderMagPanel(el) {
   const draw = (e) => {
     el.innerHTML = `<h2>Émulateur MAG (abonnement Box Maroc)</h2>
-      <p class="muted small">Le vrai boîtier et Vidéoflix ne doivent jamais utiliser l'abonnement en même temps. Actif : Vidéoflix lit l'état de la prise Box Maroc toutes les 30 s et l'éteint si elle est allumée. Arrêté : plus aucune requête vers le portail, lectures en cours coupées.</p>
+      <p class="muted small">Le vrai boîtier et Vidéoflix ne doivent jamais utiliser l'abonnement en même temps. À l'activation, Vidéoflix éteint la prise Box Maroc, puis (si vous lancez le contrôle) relit son état toutes les 30 s et l'éteint si elle est rallumée. Arrêté : plus aucune requête vers le portail, lectures en cours coupées.</p>
       <div id="mag-state">${magStatus(e)}</div>
       <div class="actions">${e.actif
         ? '<button class="btn danger" id="mag-off">Arrêter l\'émulateur MAG</button>'
-        : '<button class="btn primary" id="mag-on">Activer l\'émulateur MAG</button>'}</div>
+        : '<button class="btn primary" id="mag-on">Activer l\'émulateur MAG</button>'}
+        ${e.actif ? `<button class="btn" id="mag-ctrl">${e.controle ? 'Arrêter le contrôle de la prise' : 'Lancer le contrôle de la prise'}</button>` : ''}</div>
       <details><summary class="small">Prise Box Maroc (Maison Plaisir)</summary>
         <div class="field"><label for="p-url">Adresse de Maison Plaisir</label><input id="p-url" value="${esc(e.priseUrl)}"></div>
         <div class="field"><label for="p-id">Identifiant de la prise</label><input id="p-id" value="${esc(e.priseId)}"></div>
@@ -901,7 +903,8 @@ async function renderMagPanel(el) {
       try { const r = await api('/api/mag/emulateur', { method: 'POST', body }); draw(r); drawMagBtn(r); if (msg) toast(msg(r)); }
       catch (err) { toast(err.message, true); draw(await api('/api/mag/emulateur')); }
     };
-    q('mag-on')?.addEventListener('click', () => send({ actif: true }, () => 'Émulateur MAG activé'));
+    q('mag-on')?.addEventListener('click', () => magActiverDialog((controle) => send({ actif: true, controle }, () => `Émulateur MAG activé ${controle ? 'avec' : 'sans'} contrôle de la prise`)));
+    q('mag-ctrl')?.addEventListener('click', () => send({ controle: !e.controle }, (r) => (r.controle ? 'Contrôle de la prise lancé (toutes les 30 s)' : 'Contrôle de la prise arrêté')));
     q('mag-off')?.addEventListener('click', () => send({ actif: false }, (r) => (r.coupe ? 'Émulateur MAG arrêté : 0 connexion restante' : `Attention : ${r.connexions} connexion(s) encore ouverte(s)`)));
     q('p-save').addEventListener('click', () => send({ prise: { url: q('p-url').value, id: q('p-id').value, cle: q('p-cle').value } }, () => 'Prise enregistrée'));
   };
@@ -978,21 +981,35 @@ function drawMagBtn(e) {
   wasActive = !!e.actif;
   magBtn.textContent = e.actif ? '● MAG actif' : '○ MAG arrêté';
   magBtn.title = e.actif
-    ? `Émulateur MAG actif${e.prise?.derniereErreur ? ` — prise Box Maroc : ${e.prise.derniereErreur}` : ' — prise Box Maroc coupée toutes les 30 s'}. Cliquer pour l'arrêter.`
+    ? `Émulateur MAG actif${e.prise?.derniereErreur ? ` — prise Box Maroc : ${e.prise.derniereErreur}` : e.controle ? ' — prise Box Maroc contrôlée toutes les 30 s' : ' — prise Box Maroc éteinte à l\'activation, sans contrôle'}. Cliquer pour l'arrêter.`
     : `Émulateur MAG arrêté${e.arretAuto ? ' automatiquement (30 min sans activité)' : ''}${e.coupe ? ' — 0 connexion au portail' : ''}. Cliquer pour l'activer.`;
   if (e.actif && e.arretAutoDansSec != null) magBtn.title += ` Arrêt automatique dans ${Math.ceil(e.arretAutoDansSec / 60)} min sans activité.`;
 }
+/** Activation de l'émulateur : contrôle de la prise toutes les 30 s ou non (l'ordre d'arrêt initial part dans les deux cas). */
+function magActiverDialog(onChoix) {
+  dialog.innerHTML = `<h2>Activer l'émulateur MAG</h2>
+    <p>La prise Box Maroc reçoit un ordre d'arrêt tout de suite. Ensuite, faut-il contrôler son état toutes les 30 s et l'éteindre si elle se rallume ?</p>
+    <div class="actions"><button class="btn primary" id="mag-avec">Avec contrôle</button><button class="btn" id="mag-sans">Sans contrôle</button><button class="btn" id="cancel">Annuler</button></div>`;
+  dialog.showModal();
+  dialog.querySelector('#cancel').onclick = () => dialog.close();
+  dialog.querySelector('#mag-avec').onclick = () => { dialog.close(); onChoix(true); };
+  dialog.querySelector('#mag-sans').onclick = () => { dialog.close(); onChoix(false); };
+}
 async function refreshMagBtn() { try { drawMagBtn(await api('/api/mag/emulateur', { background: true })); } catch { /* serveur occupé */ } }
-magBtn?.addEventListener('click', async () => {
+async function magBasculer(body) {
   magBtn.disabled = true;
   try {
-    const r = await api('/api/mag/emulateur', { method: 'POST', body: { actif: !magBtn.dataset.actif } });
+    const r = await api('/api/mag/emulateur', { method: 'POST', body });
     drawMagBtn(r);
-    toast(r.actif ? (r.prise?.derniereErreur ? `Émulateur actif, mais la prise n'a pas répondu : ${r.prise.derniereErreur}` : 'Émulateur MAG activé : prise Box Maroc coupée')
+    toast(r.actif ? (r.prise?.derniereErreur ? `Émulateur actif, mais la prise n'a pas répondu : ${r.prise.derniereErreur}` : `Émulateur MAG activé : prise Box Maroc coupée, ${r.controle ? 'contrôlée toutes les 30 s' : 'sans contrôle'}`)
       : (r.coupe ? 'Émulateur MAG arrêté : 0 connexion restante' : `Attention : ${r.connexions} connexion(s) encore ouverte(s)`), r.actif && !!r.prise?.derniereErreur);
     if (location.hash.startsWith('#/settings')) render();
   } catch (err) { toast(err.message, true); }
   magBtn.disabled = false;
+}
+magBtn?.addEventListener('click', () => {
+  if (magBtn.dataset.actif) return magBasculer({ actif: false });
+  magActiverDialog((controle) => magBasculer({ actif: true, controle }));
 });
 refreshMagBtn();
 setInterval(refreshMagBtn, 15000);

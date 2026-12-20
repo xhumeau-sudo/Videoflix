@@ -12,7 +12,8 @@ import { log, registerSecret } from './log.ts';
  * - Actif : toutes les 30 s, l'état de la prise « Box Maroc » est lu par Maison Plaisir (GET /api/ext/prises/<id>,
  *   clé de service). Allumée : un ordre d'arrêt part (POST /api/ext/prises/<id>/eteindre). Éteinte : rien n'est
  *   envoyé. À l'activation (et au redémarrage du serveur émulateur actif), l'ordre d'arrêt part d'emblée, sans lire
- *   l'état d'abord (demande de Xavier, 20/12).
+ *   l'état d'abord (demande de Xavier, 20/12). Le contrôle toutes les 30 s se choisit à chaque activation (réglage
+ *   priseControle) ; sans contrôle, seul l'ordre d'arrêt de l'activation part.
  * - Arrêt automatique après 30 min sans activité (demande de Xavier, 16/12) : l'activité, c'est une requête au portail
  *   ou un lecteur qui joue vraiment (signal envoyé par le lecteur). Un film en pause ne compte pas, même si sa
  *   connexion reste ouverte : il est coupé au bout de 30 min.
@@ -91,8 +92,16 @@ export interface EtatEmulateur {
   arretAuto: boolean;
   /** Actif : secondes avant l'arrêt automatique si rien ne se passe. */
   arretAutoDansSec: number | null;
+  /** Contrôle de la prise toutes les 30 s (choisi à l'activation). */
+  controle: boolean;
   prise: EtatPrise;
 }
+
+/** Contrôle de la prise toutes les 30 s : choisi à l'activation, modifiable ensuite (par défaut : oui). */
+export function controleActif(): boolean {
+  return getSetting<boolean>('priseControle', true) !== false;
+}
+export function setControle(on: boolean): void { setSetting('priseControle', on); }
 
 export function etatEmulateur(): EtatEmulateur {
   const actif = emulateurActif();
@@ -101,6 +110,7 @@ export function etatEmulateur(): EtatEmulateur {
     actif, lecturesEnCours: flux.size, requetesEnCours: enVol, connexions, coupe: !actif && connexions === 0,
     derniereRequete, arreteA, refuseesDepuisArret: refusees, arretAuto: !actif && arretAuto,
     arretAutoDansSec: actif ? Math.max(0, Math.ceil((derniereActivite + INACTIVITE_MS - Date.now()) / 1000)) : null,
+    controle: controleActif(),
     prise: { ...prise, configuree: priseConfiguree() },
   };
 }
@@ -130,12 +140,13 @@ export async function arreterEmulateur(auto = false): Promise<EtatEmulateur> {
   return etat;
 }
 
-export async function activerEmulateur(): Promise<EtatEmulateur> {
+export async function activerEmulateur(opts: { controle?: boolean } = {}): Promise<EtatEmulateur> {
+  if (typeof opts.controle === 'boolean') setControle(opts.controle);
   setSetting('magEmulateur', true);
   arreteA = null;
   arretAuto = false;
   activite();
-  log.info('Émulateur MAG activé');
+  log.info(`Émulateur MAG activé (${controleActif() ? 'avec' : 'sans'} contrôle de la prise toutes les 30 s)`);
   prise.echecsDeSuite = 0;                     // compteur d'échecs propre à cette activation
   demarrerPrise();
   await controlerPrise(true);
@@ -238,12 +249,16 @@ async function controler(dEmblee: boolean): Promise<boolean> {
 
 export function demarrerPrise(): void {
   if (minuterie) return;
-  minuterie = setInterval(() => {
-    if (!emulateurActif()) { stopPrise(); return; }
-    // L'arrêt automatique coupe l'émulateur avant tout contrôle de la prise (la vraie box peut alors reprendre).
-    void verifierInactivite().then((arrete) => { if (!arrete) void controlerPrise(); });
-  }, PRISE_INTERVALLE_MS);
+  minuterie = setInterval(() => { void tourPrise(); }, PRISE_INTERVALLE_MS);
   minuterie.unref?.();
+}
+
+/** Toutes les 30 s : arrêt automatique éventuel, puis contrôle de la prise s'il a été lancé. */
+export async function tourPrise(): Promise<void> {
+  if (!emulateurActif()) { stopPrise(); return; }
+  // L'arrêt automatique coupe l'émulateur avant tout contrôle de la prise (la vraie box peut alors reprendre).
+  if (await verifierInactivite()) return;
+  if (controleActif()) await controlerPrise();
 }
 
 export function stopPrise(): void {
