@@ -26,6 +26,8 @@ export class MagStoppedError extends Error {
 
 export const PRISE_INTERVALLE_MS = 30_000;
 export const INACTIVITE_MS = 30 * 60_000;
+/** Au-delà de cette puissance (W), la prise est allumée quel que soit son « on » (box éteinte : 0 W). */
+export const PRISE_SEUIL_W = 2;
 const PRISE_DEFAUT = { url: 'http://192.168.1.49:8080', id: 'prise-box' };
 
 let ctrl = new AbortController();
@@ -226,9 +228,14 @@ async function controler(dEmblee: boolean): Promise<boolean> {
       // Maison Plaisir lit la prise au moment de l'appel : { online, on, power_w, … } ; hors ligne : online false, sans « on ».
       const etat = await appelMaison(r, '/etat', 'GET');
       if (etat?.online === false) throw new Error('prise hors ligne pour Maison Plaisir');
-      if (typeof etat?.on !== 'boolean') throw new Error('état de la prise illisible (réponse sans « on »)');
-      allumee = etat.on;
-      prise.puissanceW = typeof etat.power_w === 'number' ? etat.power_w : null;
+      const w = typeof etat?.power_w === 'number' ? etat.power_w : null;
+      // Une prise Tuya 3.5 répond parfois sans son interrupteur (« on » faux ou absent) alors que la box consomme :
+      // essai du 20/12, « on » false avec 7,7 W, prise jamais éteinte. Des watts mesurés veulent dire allumée.
+      const consomme = w != null && w >= PRISE_SEUIL_W;
+      if (typeof etat?.on !== 'boolean' && !consomme) throw new Error('état de la prise illisible (réponse sans « on »)');
+      allumee = etat?.on === true || consomme;
+      if (consomme && etat?.on !== true) log.warn(`Prise Box Maroc : « on » ${JSON.stringify(etat?.on)} mais ${w} W mesurés : considérée allumée`);
+      prise.puissanceW = w;
     }
     if (dEmblee) prise.puissanceW = null;
     prise.allumee = allumee;
